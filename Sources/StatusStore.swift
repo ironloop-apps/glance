@@ -16,7 +16,7 @@ final class StatusStore {
 
     init(server: Connection = AppSettings.shared.connection) {
         self.server = server
-        if !SampleMode.isEnabled { status = Self.saved() }
+        if !SampleMode.isEnabled { status = saved() }
     }
 
     /// Streams updates for as long as the caller's task lives, falling back to
@@ -100,17 +100,26 @@ final class StatusStore {
         guard !SampleMode.isEnabled else { return }
         if savedAt.map({ Date().timeIntervalSince($0) > 60 }) ?? true {
             savedAt = Date()
-            try? raw.write(to: Self.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try? raw.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
 
     /// Another server: the status saved for the next launch describes the old one.
-    static func forget() { try? FileManager.default.removeItem(at: file) }
+    static func forget() {
+        let caches = URL.cachesDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: caches.path)) ?? [] where name.hasPrefix("last-status") {
+            try? FileManager.default.removeItem(at: caches.appending(path: name))
+        }
+    }
 
     // The last status, so a launch without a connection still shows something.
-    private static var file: URL { .cachesDirectory.appending(path: "last-status.json") }
+    // One per server, so an answer that lands during a switch is never shown for the next one.
+    private var file: URL {
+        let name = server.baseURL.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "server"
+        return .cachesDirectory.appending(path: "last-status-\(name).json")
+    }
 
-    private static func saved() -> Status? {
+    private func saved() -> Status? {
         guard let data = try? Data(contentsOf: file) else { return nil }
         return try? APIClient.decoder.decode(Status.self, from: data)
     }

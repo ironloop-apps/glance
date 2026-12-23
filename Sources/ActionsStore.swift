@@ -65,7 +65,7 @@ final class ActionsStore {
     // per server: another one has other actions and other runs
     private let pinnedKey: String
     private let seenKey: String
-    private let server: Connection
+    let server: Connection
 
     init(server: Connection = AppSettings.shared.connection) {
         self.server = server

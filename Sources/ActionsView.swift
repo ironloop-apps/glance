@@ -230,7 +230,7 @@ struct RunScreen: View {
     var body: some View {
         Group {
             if let job = job ?? store.recent.first(where: { $0.id == id }) {
-                RunOutputView(job: job, title: store.label(for: job.action))
+                RunOutputView(job: job, title: store.label(for: job.action), server: store.server)
             } else {
                 ContentUnavailableView("No longer kept", systemImage: "clock", description: Text("The server only keeps the newest runs."))
             }

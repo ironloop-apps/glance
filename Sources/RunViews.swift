@@ -178,7 +178,7 @@ struct RunSheet: View {
                     // started, but the server has not answered yet; never show an older run here
                     ProgressView("Starting")
                 } else if let job = store.latest(run.id) {
-                    RunOutputView(job: job, title: run.title, problem: store.errors[run.id]).id(job.id)
+                    RunOutputView(job: job, title: run.title, problem: store.errors[run.id], server: store.server).id(job.id)
                 } else {
                     ProgressView()
                 }
@@ -203,7 +203,7 @@ struct RunOutputView: View {
     @State private var job: Job
     @State private var fetchError: String?
 
-    private let settings: AppSettings
+    private let server: Connection
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var height
@@ -215,11 +215,11 @@ struct RunOutputView: View {
     /// The server forgot it, so how it ended will not be known.
     @State private var forgotten = false
 
-    init(job: Job, title: String, problem: String? = nil, settings: AppSettings = .shared) {
+    init(job: Job, title: String, problem: String? = nil, server: Connection) {
         self.problem = problem
         _job = State(initialValue: job)
         self.title = title
-        self.settings = settings
+        self.server = server
     }
 
     private var output: String { (job.tail ?? []).joined(separator: "\n") }
@@ -300,7 +300,7 @@ struct RunOutputView: View {
     @MainActor
     private func refresh() async {
         do {
-            job = try await settings.client.job(id: job.id)
+            job = try await server.client.job(id: job.id)
             fetchError = nil
         } catch APIError.server(404, _) {
             forgotten = job.isRunning

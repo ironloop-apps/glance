@@ -28,12 +28,15 @@ final class AppSettings {
         SampleMode.isEnabled ? .standard : UserDefaults(suiteName: appGroup) ?? .standard
     }
 
+    /// False when the keychain refused a key: it works until the app is closed.
+    private(set) var keysSaved = true
+
     var baseURL: String {
         didSet { if !SampleMode.isEnabled { Self.defaults.set(baseURL, forKey: Self.urlKey) } }
     }
 
     var apiKey: String {
-        didSet { Keychain.set(apiKey, account: Self.keychainAccount) }
+        didSet { keysSaved = Keychain.set(apiKey, account: Self.keychainAccount) && keysSaved }
     }
 
     var isConfigured: Bool { !baseURL.isEmpty && !apiKey.isEmpty }
@@ -44,7 +47,7 @@ final class AppSettings {
     }
 
     var sideloadKey: String {
-        didSet { Keychain.set(sideloadKey, account: Self.sideloadKeychainAccount) }
+        didSet { keysSaved = Keychain.set(sideloadKey, account: Self.sideloadKeychainAccount) && keysSaved }
     }
 
     var isSideloadConfigured: Bool { !sideloadURL.isEmpty && !sideloadKey.isEmpty }
@@ -68,6 +71,13 @@ final class AppSettings {
         if Self.defaults.string(forKey: Self.urlKey) == nil, let legacyURL {
             Self.defaults.set(legacyURL, forKey: Self.urlKey)
         }
+        // builds before 100 let the keys into device backups; saving again takes them out
+        let kept = "keysStayHere"
+        if !Self.defaults.bool(forKey: kept) {
+            let saved = [(apiKey, Self.keychainAccount), (sideloadKey, Self.sideloadKeychainAccount)]
+                .filter { !$0.0.isEmpty }.map { Keychain.set($0.0, account: $0.1) }
+            if !saved.contains(false) { Self.defaults.set(true, forKey: kept) }
+        }
     }
 
     var connection: Connection {
@@ -76,11 +86,15 @@ final class AppSettings {
     var client: APIClient { connection.client }
 
     /// Keeps only what changed, so an untouched key is not rewritten.
-    func apply(_ new: Connection) {
+    /// False when a key could not be stored for the next launch.
+    @discardableResult
+    func apply(_ new: Connection) -> Bool {
+        keysSaved = true
         if baseURL != new.baseURL { baseURL = new.baseURL }
         if apiKey != new.apiKey { apiKey = new.apiKey }
         if sideloadURL != new.sideloadURL { sideloadURL = new.sideloadURL }
         if sideloadKey != new.sideloadKey { sideloadKey = new.sideloadKey }
+        return keysSaved
     }
 }
 
@@ -117,26 +131,28 @@ enum Keychain {
     private static let service = AppSettings.bundleID
     private static let accessGroup = AppSettings.appGroup
 
-    static func set(_ value: String, account: String) {
-        guard !SampleMode.isEnabled else { return }
-        var query: [String: Any] = [
+    /// False when the keychain refused it.
+    @discardableResult
+    static func set(_ value: String, account: String) -> Bool {
+        guard !SampleMode.isEnabled else { return true }
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: accessGroup,
         ]
-        query[kSecAttrAccessGroup as String] = accessGroup
-        guard !value.isEmpty, let data = value.data(using: .utf8) else {
-            SecItemDelete(query as CFDictionary)
-            return
+        guard !value.isEmpty else {
+            let gone = SecItemDelete(query as CFDictionary)
+            return gone == errSecSuccess || gone == errSecItemNotFound
         }
         // changed in place, so a failure never leaves the phone without a key
-        guard SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound else { return }
-
-        var add = query
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessGroup as String] = accessGroup
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(add as CFDictionary, nil)
+        let content: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let updated = SecItemUpdate(query as CFDictionary, content as CFDictionary)
+        guard updated == errSecItemNotFound else { return updated == errSecSuccess }
+        return SecItemAdd(query.merging(content) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
     static func get(account: String) -> String? {
@@ -166,7 +182,7 @@ enum Keychain {
 #else
 /// The unit tests also run on Linux, which has no keychain.
 enum Keychain {
-    static func set(_ value: String, account: String) {}
+    @discardableResult static func set(_ value: String, account: String) -> Bool { true }
     static func get(account: String) -> String? { nil }
 }
 #endif

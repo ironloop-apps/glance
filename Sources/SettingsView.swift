@@ -12,6 +12,7 @@ struct SettingsView: View {
 
     @State private var testResult: String?
     @State private var testing = false
+    @State private var notKept = false
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -69,6 +70,11 @@ struct SettingsView: View {
             .onChange(of: apiKey) { testResult = nil }
             // a swipe would drop what was typed without a word
             .interactiveDismissDisabled(draft != settings.connection)
+            .alert("The key wasn't kept", isPresented: $notKept) {
+                Button("OK", role: .cancel) { dismiss() }
+            } message: {
+                Text("It works until Glance is closed. Your device refused to store it, so you'll have to type it again.")
+            }
             .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -76,8 +82,7 @@ struct SettingsView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        settings.apply(draft)
-                        dismiss()
+                        if settings.apply(draft) { dismiss() } else { notKept = true }
                     }
                 }
             }

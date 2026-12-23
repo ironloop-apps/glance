@@ -14,7 +14,7 @@ final class SideloadStore {
         let failed: Bool
     }
 
-    private let server: Connection
+    let server: Connection
 
     init(server: Connection = AppSettings.shared.connection) {
         self.server = server
@@ -272,7 +272,7 @@ struct BuildsView: View {
         loading = true
         defer { loading = false }
         do {
-            let fetched = try await AppSettings.shared.connection.sideloadClient.sideloadBuilds(app: app.id, page: next)
+            let fetched = try await store.server.sideloadClient.sideloadBuilds(app: app.id, page: next)
             // the first page again is a refresh: what is new belongs at the top
             let known = next == 1 ? [] : Set(builds.map(\.id))
             let fresh = fetched.filter { !known.contains($0.id) }
