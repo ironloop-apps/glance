@@ -35,7 +35,7 @@ struct SettingsView: View {
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .multilineTextAlignment(.trailing)
-                .accessibilityLabel(name)
+                .accessibilityIdentifier(name)
         }
     }
 
@@ -43,7 +43,7 @@ struct SettingsView: View {
         LabeledContent("Key") {
             SecureField(name, text: text, prompt: Text("API key"))
                 .multilineTextAlignment(.trailing)
-                .accessibilityLabel(name)
+                .accessibilityIdentifier(name)
         }
     }
 

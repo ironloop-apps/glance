@@ -17,11 +17,8 @@ permissions:
 jobs:
   test:
     runs-on: xcode-27
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        device: [iphone, ipad]
+    timeout-minutes: 110
+    # one machine for both: they are scarce, and a second job often never got one
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode
@@ -31,36 +28,20 @@ jobs:
           xcodebuild -version
       - name: Generate project
         run: brew install xcodegen >/dev/null && xcodegen generate
-      - name: Boot simulator
-        run: |
-          UDID=$(scripts/pick-sim.sh ${{ matrix.device }})
-          echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-      - name: Press every button
-        run: |
-          mkdir -p build
-          set +e
-          xcodebuild test -project HomelabGlance.xcodeproj -scheme HomelabGlance \
-            -destination "id=$UDID" -derivedDataPath build/dd \
-            -resultBundlePath build/Test.xcresult \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
-            > build/test.log 2>&1
-          status=$?
-          grep -E "error:|warning: .*(deprecat|main actor|Sendable)|Test Case .*(passed|failed)|Executed [0-9]+ test|AUDIT" build/test.log \
-            | sed 's#/Users/runner/work/[^ ]*/##' | sort -u | head -250
-          tail -n 15 build/test.log
-          exit $status
-      - name: Export screenshots
-        if: always()
-        run: scripts/export-shots.sh build/Test.xcresult build/shots > /dev/null
+      - name: Press every button (iPhone)
+        run: scripts/ci-test.sh iphone
+      - name: Press every button (iPad)
+        if: ${{ !cancelled() }}
+        run: scripts/ci-test.sh ipad
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: shots-${{ matrix.device }}
+          name: shots
           path: |
-            build/shots
-            build/test.log
+            build/iphone/shots
+            build/iphone/test.log
+            build/ipad/shots
+            build/ipad/test.log
           retention-days: 14
 
   release:

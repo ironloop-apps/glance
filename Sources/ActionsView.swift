@@ -4,6 +4,7 @@ import SwiftUI
 struct ActionsView: View {
     let store: ActionsStore
     let apps: SideloadStore
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
 
     var body: some View {
@@ -76,7 +77,8 @@ struct ActionsView: View {
         Label {
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             }
         } icon: {
             Image(systemName: symbol).foregroundStyle(.tint)

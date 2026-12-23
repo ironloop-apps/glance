@@ -536,6 +536,7 @@ final class EveryButtonTests: XCTestCase {
         "Dynamic Type font sizes are partially unsupported",
         // white on the darkened foot of a poster, and titles passing behind the tab bar
         "Watch: Contrast failed",
-        "Text clipped [Search actions]",
+        // it foresees two lines being too few in large text; there the limit goes away
+        "Actions: Text clipped",
     ]
 }
