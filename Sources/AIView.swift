@@ -24,7 +24,7 @@ struct AIView: View {
                             AIChoiceCard(choice: choice, active: status.active, store: store)
                         }
                     }
-                    .frame(maxWidth: 700)
+                    .frame(maxWidth: .readable)
                     .padding(.horizontal)
                     .padding(.bottom)
                     .frame(maxWidth: .infinity)

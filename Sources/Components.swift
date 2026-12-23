@@ -40,8 +40,14 @@ struct SectionTitle: View {
 }
 
 extension View {
-    /// Lists as wide as an iPad put a row's end too far from its start.
+    /// Only an iPad on its side without the sidebar is wide enough to need this; anywhere else
+    /// a margin of its own would leave the list out of line with its title.
     func readableList() -> some View { modifier(ReadableList()) }
+}
+
+extension CGFloat {
+    /// The most a page spreads over.
+    static let readable: CGFloat = 1060
 }
 
 private struct ReadableList: ViewModifier {
@@ -49,7 +55,7 @@ private struct ReadableList: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .contentMargins(.horizontal, width > 760 ? (width - 720) / 2 : nil, for: .scrollContent)
+            .contentMargins(.horizontal, width > 1100 ? (width - .readable) / 2 : nil, for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }

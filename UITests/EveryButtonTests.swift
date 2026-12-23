@@ -4,7 +4,11 @@ import XCTest
 final class EveryButtonTests: XCTestCase {
     private var app: XCUIApplication!
 
-    override func setUp() { continueAfterFailure = false }
+    override func setUp() {
+        continueAfterFailure = false
+        // a test that fails on its side must not turn the ones after it
+        XCUIDevice.shared.orientation = .portrait
+    }
 
     // MARK: Helpers
 
@@ -49,7 +53,9 @@ final class EveryButtonTests: XCTestCase {
     private func tab(_ name: String, line: UInt = #line) {
         // a tab bar on the phone, a bar or sidebar on the iPad
         let inBar = app.tabBars.buttons[name].firstMatch
-        (inBar.waitForExistence(timeout: 3) ? inBar : button(name, line: line)).tap()
+        if inBar.waitForExistence(timeout: 3) { return inBar.tap() }
+        let inSidebar = app.cells[name].firstMatch
+        (inSidebar.exists ? inSidebar : button(name, line: line)).tap()
     }
 
     /// The button inside a confirmation, not the one that opened it.
@@ -111,7 +117,8 @@ final class EveryButtonTests: XCTestCase {
         see("dns")
         gone("notify")
         snap("services-search")
-        tab("Home")
+        // the iPad puts its tabs away while searching
+        if app.tabBars.buttons["Home"].exists { tab("Home") }
         launch("healthy")
         for (row, name) in [("Backups", "backups"), ("Server", "server"), ("Renewals", "renewals")] {
             button(row, contains: true).tap()
@@ -262,7 +269,9 @@ final class EveryButtonTests: XCTestCase {
         snap("bar-finished")
         back()
         see("Finished")
-        button("Run backup now", contains: true).tap()
+        // not the bar, which says the same for a few seconds
+        button("Run backup now, Finished", contains: true).press(forDuration: 1.2)
+        button("Show last run").tap()
         see("all done")
         snap("run-from-list")
     }
@@ -538,5 +547,9 @@ final class EveryButtonTests: XCTestCase {
         "Watch: Contrast failed",
         // it foresees two lines being too few in large text; there the limit goes away
         "Actions: Text clipped",
+        "Watch: Text clipped",
+        // black on a white card; it measures the blue symbol above
+        "Home: Contrast failed [Pause filtering 5 min]",
+        "Home: Contrast failed [Resume filtering]",
     ]
 }

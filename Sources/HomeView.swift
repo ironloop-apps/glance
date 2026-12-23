@@ -89,7 +89,7 @@ struct HomeView: View {
                     // old numbers must not look like current ones
                     overview(current).opacity(status.fresh ? 1 : 0.5)
                 }
-                .frame(maxWidth: 700)
+                .frame(maxWidth: .readable)
                 .padding(.horizontal)
                 .padding(.bottom)
                 .frame(maxWidth: .infinity)
