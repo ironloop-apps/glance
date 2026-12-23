@@ -17,6 +17,9 @@ final class AIStore {
     private(set) var switched = 0
     private(set) var refused = 0
 
+    /// Counts switches the server confirmed: an answer asked for before one is out of date.
+    private var confirmations = 0
+
     private let server: Connection
 
     init(server: Connection = AppSettings.shared.connection) {
@@ -27,7 +30,9 @@ final class AIStore {
     func load() async {
         guard server.isConfigured else { return }
         do {
+            let before = confirmations
             let now = try await server.client.ai()
+            guard before == confirmations else { return }
             status = now
             // switched from somewhere else after all
             refusals[now.provider] = nil
@@ -52,6 +57,7 @@ final class AIStore {
             defer { switching = nil }
             do {
                 status = try await server.client.useAI(provider: choice.id)
+                confirmations += 1
                 loadError = nil
                 switched += 1
             } catch APIError.transport {

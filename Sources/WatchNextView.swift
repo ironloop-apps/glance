@@ -505,7 +505,7 @@ private struct PosterCard: View {
                     .clipShape(.rect(cornerRadius: 16))
                     .padding(.bottom, 5)
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2, reservesSpace: true)
-                Text(caption).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                Text(caption).font(.footnote).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             }
             .frame(width: width, alignment: .leading)
             .contentShape(.rect)

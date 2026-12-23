@@ -123,9 +123,9 @@ struct RunBar: View {
                 } label: {
                     HStack(spacing: 12) {
                         JobSymbol(state: notice.failed ? .failed : .succeeded)
-                        Text(store.label(for: notice.action)).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(notice.failed ? "failed" : "finished").font(.subheadline).foregroundStyle(.secondary)
-                            .fixedSize()
+                        // one text, so large type can't squeeze the name out; the symbol says how it ended
+                        Text("\(store.label(for: notice.action)) \(notice.failed ? "failed" : "finished")")
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .frame(maxHeight: .infinity)
@@ -172,7 +172,7 @@ struct RunSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let error = store.errors[run.id], store.lost != run.id {
+                if let error = store.errors[run.id], !store.lost.contains(run.id) {
                     ContentUnavailableView("Couldn't run it", systemImage: "exclamationmark.triangle", description: Text(error))
                 } else if store.isRunning(run.id), (store.running[run.id] ?? nil) == nil {
                     // started, but the server has not answered yet; never show an older run here

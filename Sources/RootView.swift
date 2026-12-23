@@ -39,6 +39,7 @@ struct RootView: View {
     /// Set by a link: the action it asks about, once the list has loaded.
     @State private var linked: HomelabAction?
     @State private var unknownLink: String?
+    @State private var showingRestartError = false
 
     var body: some View {
         TabView(selection: $tab) {
@@ -98,12 +99,25 @@ struct RootView: View {
         } message: { id in
             Text("The server has no action called \(id).")
         }
-        .alert(services.errorTitle, isPresented: isPresent($services.lastError), presenting: services.lastError) { _ in
-            Button("OK", role: .cancel) {}
+        // an alert can't appear over a sheet, nor while one is leaving, and would be lost
+        .task(id: RestartError(text: services.lastError, covered: covered)) {
+            guard services.lastError != nil, !covered else { return }
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled { showingRestartError = true }
+        }
+        .alert(services.errorTitle, isPresented: $showingRestartError, presenting: services.lastError) { _ in
+            Button("OK", role: .cancel) { services.lastError = nil }
         } message: { error in
             Text(error)
         }
     }
+
+    private struct RestartError: Equatable {
+        let text: String?
+        let covered: Bool
+    }
+
+    private var covered: Bool { showingSettings || actions.shown != nil || watch.detail != nil }
 
     private func isPresent<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
         Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
@@ -111,7 +125,7 @@ struct RootView: View {
 
     @MainActor
     private func follow(_ route: Route) async {
-        let covered = showingSettings || actions.shown != nil || watch.detail != nil
+        let covered = self.covered
         showingSettings = false
         actions.shown = nil
         watch.closeDetail()

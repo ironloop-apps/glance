@@ -116,6 +116,7 @@ struct AppsView: View {
                 Section {
                     row(app)
                     NavigationLink("Choose a build", value: ActionPlace.builds(app.id))
+                        .accessibilityLabel("Choose a build of \(app.name)")
                         .disabled(store.updating.contains(app.id))
                 }
             }
@@ -148,14 +149,17 @@ struct AppsView: View {
                     ProgressView()
                     Text("Fetching and signing").font(.subheadline).foregroundStyle(.secondary)
                 }
+                .accessibilityElement(children: .combine)
             } else {
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
                 layout {
                     if let link = app.installUrl, let url = URL(string: link) {
                         Button("Install") { openURL(url) }.buttonStyle(.borderedProminent)
+                            .accessibilityLabel("Install \(app.name)")
                     }
                     Button(app.state == nil ? "Sign" : "Update") { store.update(app) }.buttonStyle(.bordered)
+                        .accessibilityLabel("\(app.state == nil ? "Sign" : "Update") \(app.name)")
                 }
                 .fontWeight(.semibold)
                 .buttonBorderShape(.capsule)

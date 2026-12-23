@@ -93,10 +93,12 @@ final class StatusStore {
 
     @MainActor
     private func accept(_ new: Status, raw: Data) {
-        status = new
-        fresh = true
         problem = nil
         failures = 0
+        // a slow answer to a question can arrive after newer news from the stream
+        if fresh, let status, new.generatedAt < status.generatedAt { return }
+        status = new
+        fresh = true
         guard !SampleMode.isEnabled else { return }
         if savedAt.map({ Date().timeIntervalSince($0) > 60 }) ?? true {
             savedAt = Date()

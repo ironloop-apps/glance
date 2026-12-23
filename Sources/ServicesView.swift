@@ -111,7 +111,7 @@ struct ServicesView: View {
         let shown = services.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
         let attention = shown.filter(\.needsAttention)
         let healthy = shown.filter { !$0.needsAttention }
-        let down = (uptime?.down ?? []).filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+        let down = (uptime?.down ?? []).filter { $0.state != "maintenance" }.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
 
         return List {
             if let stale = store.stale { StaleNote(stale) }

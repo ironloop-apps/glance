@@ -98,7 +98,7 @@ struct APIClient {
     func refreshSideload(app id: String, select: String? = nil) async throws -> SideloadJob {
         let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         var path = "/api/apps/\(encoded)/refresh"
-        if let select { path += "?select=" + (select.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? select) }
+        if let select { path += "?select=" + (select.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "+&="))) ?? select) }
         let data = try await send(path: path, method: "POST")
         return try Self.decoder.decode(SideloadJob.self, from: data)
     }

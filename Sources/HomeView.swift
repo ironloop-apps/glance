@@ -241,6 +241,7 @@ struct HomeView: View {
     private func servicesText(_ current: Status) -> String {
         let total = current.services.total
         let bad = current.services.degraded.count
+        if total == 0, current.services.error != nil { return "No data" }
         var parts = [bad == 0 ? "\(total) running" : "\(total - bad) of \(total) healthy"]
         if let uptime = current.uptime, uptime.total > 0 {
             parts.append(uptime.up == uptime.total ? "\(uptime.total) monitors up" : "\(uptime.up) of \(uptime.total) monitors up")

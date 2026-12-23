@@ -36,14 +36,16 @@ final class ActionsStore {
     private(set) var results: [String: Job] = [:]
     /// Why an action could not be started or followed.
     private(set) var errors: [String: String] = [:]
-    /// The action whose run did start, so its output is still worth showing.
-    private(set) var lost: String?
+    /// Actions whose run did start before contact was lost, so its output is still worth showing.
+    private(set) var lost: Set<String> = []
     /// The run that just ended; drives the haptic.
     private(set) var finished: Job?
     /// Counts runs that could not start, for the haptic.
     private(set) var refused = 0
     /// A result the bar above the tabs still has to show.
     private(set) var announced: Notice?
+    /// Runs already told about, so none is told twice.
+    private var told: Set<String> = []
     /// Failures nobody has opened or closed yet, oldest first.
     private var unseen: [Notice] = []
     /// The output sheet, on whatever tab is open.
@@ -169,8 +171,13 @@ final class ActionsStore {
         for job in recent where job.isRunning && !isRunning(job.action) {
             running.updateValue(job, forKey: job.action)
             // contact is back
-            errors[job.action] = nil
+            settle(job.action)
             Task { await follow(job) }
+        }
+        // a run that was lost has ended after all
+        for job in recent where !job.isRunning && lost.contains(job.action) && results[job.action]?.id == job.id {
+            settle(job.action)
+            results[job.action] = job
         }
         for job in recent.filter({ !$0.isRunning && ($0.endedAt ?? .distantPast) > seenUntil })
             .sorted(by: { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) }) {
@@ -186,8 +193,7 @@ final class ActionsStore {
     func run(_ action: HomelabAction, showOutput: Bool = false) {
         guard !isRunning(action.id) else { return }
         running.updateValue(nil, forKey: action.id)
-        errors[action.id] = nil
-        lost = nil
+        settle(action.id)
         if showOutput { show(action.id) }
         Task {
             do {
@@ -217,13 +223,13 @@ final class ActionsStore {
                 self?.running.updateValue($0, forKey: job.action)
             }
             running.removeValue(forKey: job.action)
-            errors[job.action] = nil
+            settle(job.action)
             results[job.action] = done
             finished = done
-            announce(done)
+            announce(done, followed: true)
         } catch {
             running.removeValue(forKey: job.action)
-            lost = job.action
+            lost.insert(job.action)
             results[job.action] = job
             if case APIError.server(404, _) = error {
                 errors[job.action] = "The server no longer knows this run, so how it ended is unknown."
@@ -257,10 +263,17 @@ final class ActionsStore {
 
     // MARK: Results
 
-    private func announce(_ job: Job) {
+    /// Nothing is wrong with this action any more.
+    private func settle(_ action: String) {
+        errors[action] = nil
+        lost.remove(action)
+    }
+
+    /// A run followed to its end is always news; the server's clock may be behind this one's.
+    private func announce(_ job: Job, followed: Bool = false) {
         let ended = job.endedAt ?? Date()
-        guard ended > seenUntil else { return }
-        seenUntil = ended
+        guard followed || ended > seenUntil, told.insert(job.id).inserted else { return }
+        seenUntil = max(seenUntil, ended)
         // already looking at it
         guard shown?.id != job.action else { return }
         show(Notice(action: job.action, failed: job.state == .failed))
