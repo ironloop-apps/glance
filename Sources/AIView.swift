@@ -110,9 +110,8 @@ private struct AIChoiceCard: View {
     @ViewBuilder
     private var control: some View {
         if inUse {
-            Label("In use", systemImage: "checkmark")
+            Label { Text("In use") } icon: { Image(systemName: "checkmark").foregroundStyle(.green) }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.green)
         } else if testing {
             HStack(spacing: 10) {
                 Text(store.switchingSince, style: .timer)

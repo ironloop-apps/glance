@@ -22,9 +22,9 @@ final class ShareViewController: UIViewController {
         host.didMove(toParent: self)
     }
 
-    /// The server takes 32 MB, and a file grows by a third on the way there. Share
-    /// sheets are also stopped far sooner than apps when they use much memory.
-    private static let limit = 22 << 20
+    /// Sending takes about six times the file's size in memory, and iOS stops a share
+    /// sheet without a word at roughly 120 MB.
+    private static let limit = 12 << 20
 
     private static func read(_ url: URL) -> SharedFile? {
         let name = url.lastPathComponent

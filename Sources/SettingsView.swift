@@ -45,7 +45,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text("Scheme and host only, with no trailing slash.")
+                    Text("For example glance.example.com.")
                 }
 
                 Section {
@@ -87,11 +87,15 @@ struct SettingsView: View {
     private func test() async {
         testing = true
         defer { testing = false }
+        let tested = draft
+        let result: String
         do {
-            let status = try await draft.client.status()
-            testResult = "Connected. \(status.services.running) of \(status.services.total) services running."
+            let status = try await tested.client.status()
+            result = "Connected. \(status.services.running) of \(status.services.total) services running."
         } catch {
-            testResult = error.localizedDescription
+            result = error.localizedDescription
         }
+        // changed meanwhile: the answer is about another address
+        if draft == tested { testResult = result }
     }
 }

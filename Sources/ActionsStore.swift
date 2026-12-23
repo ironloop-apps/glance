@@ -54,25 +54,35 @@ final class ActionsStore {
     /// Actions on Home, in order. Nil until the first change: then the server's
     /// quick actions are used.
     private var pinnedIDs: [String]? {
-        didSet { UserDefaults.standard.set(pinnedIDs, forKey: Self.pinnedKey) }
+        didSet { UserDefaults.standard.set(pinnedIDs, forKey: pinnedKey) }
     }
     /// Runs that ended before this were already shown, so a run that finished
     /// while the app was closed is announced once.
     private var seenUntil: Date {
-        didSet { UserDefaults.standard.set(seenUntil, forKey: Self.seenKey) }
+        didSet { UserDefaults.standard.set(seenUntil, forKey: seenKey) }
     }
 
-    private static let pinnedKey = "pinnedActions"
-    private static let seenKey = "runsSeenUntil"
+    // per server: another one has other actions and other runs
+    private let pinnedKey: String
+    private let seenKey: String
     private let server: Connection
 
     init(server: Connection = AppSettings.shared.connection) {
         self.server = server
-        pinnedIDs = UserDefaults.standard.stringArray(forKey: Self.pinnedKey)
-        let seen = UserDefaults.standard.object(forKey: Self.seenKey) as? Date
+        let defaults = UserDefaults.standard
+        pinnedKey = "pinnedActions " + server.baseURL
+        seenKey = "runsSeenUntil " + server.baseURL
+        // builds before 100 kept one of each
+        for (old, new) in [("pinnedActions", pinnedKey), ("runsSeenUntil", seenKey)] where server.isConfigured {
+            guard let value = defaults.object(forKey: old) else { continue }
+            defaults.set(value, forKey: new)
+            defaults.removeObject(forKey: old)
+        }
+        pinnedIDs = defaults.stringArray(forKey: pinnedKey)
+        let seen = defaults.object(forKey: seenKey) as? Date
         seenUntil = seen ?? Date()
         // or every launch would count as the first and announce nothing
-        if seen == nil { UserDefaults.standard.set(seenUntil, forKey: Self.seenKey) }
+        if seen == nil { UserDefaults.standard.set(seenUntil, forKey: seenKey) }
     }
 
     // MARK: Reading

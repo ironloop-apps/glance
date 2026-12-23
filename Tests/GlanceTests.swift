@@ -6,7 +6,7 @@ final class GlanceTests: XCTestCase {
     override func setUp() async throws {
         SampleMode.isEnabled = true
         SampleMode.words = []
-        for key in ["pinnedActions", "runsSeenUntil"] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("pinnedActions") || key.hasPrefix("runsSeenUntil") { UserDefaults.standard.removeObject(forKey: key) }
         let server = SampleServer()
         APIClient.stand = { try await server.answer($0) }
     }
@@ -126,7 +126,7 @@ final class GlanceTests: XCTestCase {
         let store = ActionsStore()
         await store.load()
         store.run(try XCTUnwrap(store.actions.first { $0.id == "filter-resume" }))
-        settings.apply(Connection(baseURL: " https://other.example.com ", apiKey: "k", sideloadURL: "", sideloadKey: ""))
+        settings.apply(Connection(baseURL: " other.example.com/ ", apiKey: "k", sideloadURL: "", sideloadKey: ""))
         let next = ActionsStore()
         XCTAssertFalse(next.barVisible, "nothing about the old server")
         try await wait("the old run ends") { !store.isRunning("filter-resume") }

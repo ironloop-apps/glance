@@ -28,7 +28,7 @@ struct ShareView: View {
                             .font(.caption)
                     }
                     if let name = payload.tooLarge {
-                        Text("\(name) is over 22 MB, too big to send from here.").foregroundStyle(.orange)
+                        Text("\(name) is over 12 MB, too big to send from here.").foregroundStyle(.orange)
                     } else if payload.isEmpty, loading {
                         ProgressView()
                     } else if payload.isEmpty {
@@ -54,6 +54,7 @@ struct ShareView: View {
                                         ProgressView()
                                     }
                                 }
+                                .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
                             .disabled(payload.isEmpty || sending != nil)

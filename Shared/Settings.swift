@@ -95,9 +95,14 @@ struct Connection: Equatable {
     // pasted text brings spaces along
     init(baseURL: String, apiKey: String, sideloadURL: String, sideloadKey: String) {
         func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-        self.baseURL = trim(baseURL)
+        func address(_ text: String) -> String {
+            var text = trim(text)
+            while text.hasSuffix("/") { text.removeLast() }
+            return text.isEmpty || text.contains("://") ? text : "https://" + text
+        }
+        self.baseURL = address(baseURL)
         self.apiKey = trim(apiKey)
-        self.sideloadURL = trim(sideloadURL)
+        self.sideloadURL = address(sideloadURL)
         self.sideloadKey = trim(sideloadKey)
     }
 

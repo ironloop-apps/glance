@@ -133,10 +133,10 @@ struct RunBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Shows the output")
-                Button("Dismiss", systemImage: "xmark") { store.dismissAnnouncement() }
-                    .labelStyle(.iconOnly)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
+                Button { store.dismissAnnouncement() } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(.rect)
+                }
+                    .accessibilityLabel("Dismiss")
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
             }

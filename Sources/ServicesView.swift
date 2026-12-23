@@ -11,6 +11,7 @@ final class ServicesStore {
     private(set) var state: State = .loading
     private(set) var restarting: Set<String> = []
     var lastError: String?
+    private(set) var errorTitle = "Restart failed"
     /// Why the list on screen is not the latest, after more than one miss.
     private(set) var stale: String?
 
@@ -63,8 +64,10 @@ final class ServicesStore {
                 try await server.client.restart(service: name)
             } catch APIError.transport {
                 // restarting what carries the connection drops the answer, not the restart
+                errorTitle = "No answer to the restart"
                 lastError = "The connection dropped before the server answered. \(name) may have restarted; its state here will tell."
             } catch {
+                errorTitle = "Restart failed"
                 lastError = "\(name): \(error.localizedDescription)"
             }
             await load()
@@ -165,6 +168,7 @@ struct ServicesView: View {
                         }
                     }
                 }
+                .navigationLinkIndicatorVisibility(.hidden)
                 RestartButton(name: service.name, store: store)
             }
         } else {
@@ -195,13 +199,12 @@ struct RestartButton: View {
         if store.restarting.contains(name) {
             ProgressView()
         } else {
-            Button("Restart") { confirming = true }
+            // the height is inside the button, or a near miss would press what is behind it
+            Button { confirming = true } label: { Text("Restart").frame(minHeight: 30) }
                 .font(.subheadline.weight(.semibold))
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .fixedSize()
-                .frame(minHeight: 44)
-                .contentShape(.rect)
                 .accessibilityLabel("Restart \(name)")
                 .confirmationDialog("Restart \(name)?", isPresented: $confirming, titleVisibility: .visible) {
                     Button("Restart", role: .destructive) { store.restart(name) }

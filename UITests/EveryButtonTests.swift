@@ -133,7 +133,8 @@ final class EveryButtonTests: XCTestCase {
         button("Restart scraper").tap()
         confirm("Restart")
         XCTAssertTrue(app.navigationBars["Services"].exists, "still the list")
-        XCTAssertTrue(app.buttons["Restart scraper"].waitForNonExistence(timeout: 15), "healthy again, so no button")
+        gone("Needs attention", 15)
+        XCTAssertFalse(app.buttons["Restart scraper"].exists, "healthy again, so no button")
         snap("services-restarted")
         button("scraper", contains: true).tap()
         title("scraper")
@@ -219,10 +220,13 @@ final class EveryButtonTests: XCTestCase {
         app.swipeDown(velocity: .fast)
         XCTAssertTrue(address.exists, "a swipe does not drop what was typed")
         button("Cancel").tap()
-        sleep(1)
-        see("Run backup now")
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5))
+        tab("Actions")
+        title("Backups")
+        tab("Home")
         button("Settings").tap()
-        XCTAssertFalse(((address.value as? String) ?? "").hasSuffix("x"), "Cancel keeps the old address")
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, "https://home.example.com", "Cancel keeps the old address")
         address.tap()
         address.typeText("x")
         snap("settings-changed")
@@ -514,7 +518,7 @@ final class EveryButtonTests: XCTestCase {
             tab(name)
             sleep(1)
             try app.performAccessibilityAudit { issue in
-                let label = issue.element?.label ?? "-"
+                let label = issue.element.flatMap { $0.exists ? $0.label : nil } ?? "-"
                 let line = "\(name): \(issue.compactDescription) [\(label.prefix(60))]"
                 print("AUDIT \(line)")
                 if !Self.accepted.contains(where: { line.contains($0) }) { found.append(line) }

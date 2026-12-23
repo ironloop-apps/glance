@@ -98,7 +98,7 @@ struct RootView: View {
         } message: { id in
             Text("The server has no action called \(id).")
         }
-        .alert("Restart failed", isPresented: isPresent($services.lastError), presenting: services.lastError) { _ in
+        .alert(services.errorTitle, isPresented: isPresent($services.lastError), presenting: services.lastError) { _ in
             Button("OK", role: .cancel) {}
         } message: { error in
             Text(error)
