@@ -1,0 +1,351 @@
+import SwiftUI
+import UIKit
+
+/// The title answers the question the app is opened for: is everything fine?
+struct HomeView: View {
+    let status: StatusStore
+    let services: ServicesStore
+    let actions: ActionsStore
+    let ai: AIStore
+    @Binding var showingSettings: Bool
+    let open: (HomePlace) -> Void
+    let openAI: () -> Void
+    let settingsClosed: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var settings = AppSettings.shared
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(title)
+            .navigationSubtitle(subtitle)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                }
+            }
+            .sheet(isPresented: $showingSettings, onDismiss: settingsClosed) { SettingsView(settings: settings) }
+            .navigationDestination(for: HomePlace.self) { place in
+                destination(place)
+            }
+    }
+
+    private var connected: Bool { settings.isConfigured }
+
+    private var findings: [Finding] {
+        guard let current = status.status else { return [] }
+        return Findings.all(in: current, ai: ai.status)
+    }
+
+    // MARK: Verdict
+
+    private var title: String {
+        guard connected else { return "Glance" }
+        guard status.status != nil, status.fresh else {
+            return status.problem == nil ? "Checking" : "Can't reach home"
+        }
+        let problems = findings.count { $0.level != .note }
+        switch problems {
+        case 0: return "All good"
+        case 1: return "1 problem"
+        default: return "\(problems) problems"
+        }
+    }
+
+    private var subtitle: String {
+        guard connected, let current = status.status else { return "" }
+        return status.fresh
+            ? "Checked at \(current.generatedAt.formatted(date: .omitted, time: .shortened))"
+            : "Showing how it was \(DateText.inline(current.generatedAt))"
+    }
+
+    // MARK: Content
+
+    @ViewBuilder
+    private var content: some View {
+        if !connected {
+            ContentUnavailableView {
+                Label("Connect to your server", systemImage: "server.rack")
+            } description: {
+                Text("Glance needs its address and key once.")
+            } actions: {
+                Button("Open Settings") { showingSettings = true }.buttonStyle(.borderedProminent)
+            }
+        } else if let current = status.status {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if status.fresh {
+                        attention
+                    } else if let problem = status.problem {
+                        offline(problem)
+                    }
+                    // still pressable while checking; that is often why the app was opened
+                    quickActions
+                        .disabled(status.problem != nil)
+                        .opacity(status.problem == nil ? 1 : 0.5)
+                    // old numbers must not look like current ones
+                    overview(current).opacity(status.fresh ? 1 : 0.5)
+                }
+                .frame(maxWidth: 700)
+                .padding(.horizontal)
+                .padding(.bottom)
+                .frame(maxWidth: .infinity)
+            }
+            .refreshable {
+                await status.load()
+                await actions.load()
+                await ai.load()
+            }
+        } else if let problem = status.problem {
+            ContentUnavailableView {
+                Label("No answer from the server", systemImage: "wifi.slash")
+            } description: {
+                Text(problem)
+            } actions: {
+                Button("Retry") { Task { await status.load() } }.buttonStyle(.borderedProminent)
+                Button("Settings") { showingSettings = true }
+            }
+        } else {
+            ProgressView().controlSize(.large)
+        }
+    }
+
+    private func offline(_ problem: String) -> some View {
+        Card {
+            InfoRow(icon: "wifi.slash", title: problem, emphasized: true, detail: "Trying again automatically.") {
+                Button("Retry") { Task { await status.load() } }
+                    .fontWeight(.semibold)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+            }
+        }
+    }
+
+    // MARK: Problems and notes
+
+    @ViewBuilder
+    private var attention: some View {
+        let problems = findings.filter { $0.level != .note }
+        let notes = findings.filter { $0.level == .note }
+        // when a whole machine goes, everything on it goes; name a few, count the rest
+        let limit = problems.count > 6 ? 5 : problems.count
+        if !problems.isEmpty {
+            Card {
+                VStack(spacing: 0) {
+                    ForEach(Array(problems.prefix(limit).enumerated()), id: \.element.id) { index, finding in
+                        if index > 0 { rowDivider }
+                        ProblemRow(finding: finding, services: services) { go(finding.target) }
+                    }
+                    if problems.count > limit {
+                        rowDivider
+                        Button { open(.services) } label: {
+                            InfoRow(icon: "ellipsis", title: "\(problems.count - limit) more", detail: "") { Chevron() }
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
+                }
+            }
+        }
+        if !notes.isEmpty {
+            Card {
+                VStack(spacing: 0) {
+                    ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+                        if index > 0 { rowDivider }
+                        Button { go(note.target) } label: {
+                            InfoRow(icon: note.target == .ai ? "sparkles" : "creditcard",
+                                    title: note.title, detail: note.detail) { Chevron() }
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
+                }
+            }
+        }
+    }
+
+    private var rowDivider: some View { Divider().padding(.leading, 59).padding(.trailing, 16) }
+
+    private func go(_ target: Finding.Target) {
+        switch target {
+        case .service(let name): open(.service(name))
+        case .services: open(.services)
+        case .backups: open(.backups)
+        case .server: open(.server)
+        case .renewals: open(.renewals)
+        case .ai: openAI()
+        }
+    }
+
+    // MARK: Quick actions
+
+    @ViewBuilder
+    private var quickActions: some View {
+        let pinned = actions.pinned
+        if !pinned.isEmpty {
+            SectionTitle("Quick actions")
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(pinned) { ActionTile(action: $0, store: actions) }
+            }
+        } else if actions.loaded {
+            SectionTitle("Quick actions")
+            Card {
+                Text("In Actions, swipe an action right to put it here.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(16)
+            }
+        }
+    }
+
+    private var columns: [GridItem] {
+        // two columns cut words in half at accessibility sizes
+        Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2)
+    }
+
+    // MARK: Overview
+
+    private func overview(_ current: Status) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Overview")
+            Card {
+                VStack(spacing: 0) {
+                    place(.services, "shippingbox", "Services", servicesText(current))
+                    rowDivider
+                    place(.backups, "externaldrive", "Backups", backupsText(current.backup))
+                    rowDivider
+                    place(.server, "cpu", "Server", serverText(current))
+                    if let renewals = current.renewals {
+                        rowDivider
+                        place(.renewals, "creditcard", "Renewals", renewalsText(renewals))
+                    }
+                }
+            }
+        }
+    }
+
+    private func place(_ place: HomePlace, _ icon: String, _ name: String, _ detail: String) -> some View {
+        Button { open(place) } label: {
+            InfoRow(icon: icon, title: name, detail: detail) { Chevron() }
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    private func servicesText(_ current: Status) -> String {
+        let total = current.services.total
+        let bad = current.services.degraded.count
+        var parts = [bad == 0 ? "\(total) running" : "\(total - bad) of \(total) healthy"]
+        if let uptime = current.uptime, uptime.total > 0 {
+            parts.append(uptime.up == uptime.total ? "\(uptime.total) monitors up" : "\(uptime.up) of \(uptime.total) monitors up")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private func backupsText(_ backup: Backup) -> String {
+        guard let newest = backup.latestRuns.max(by: { $0.startedAt < $1.startedAt }) else { return "No runs recorded" }
+        let name = newest.job.capitalized
+        return newest.result == .running
+            ? "\(name) is running"
+            : "\(name) ran \(DateText.inline(newest.startedAt))"
+    }
+
+    private func serverText(_ current: Status) -> String {
+        var parts: [String] = []
+        if current.system.memTotal > 0 { parts.append("Memory \(percent(current.system.memFraction))") }
+        if let fullest = current.system.disks.map(\.usedFraction).max() { parts.append("fullest disk \(percent(fullest))") }
+        return parts.isEmpty ? "No data" : parts.joined(separator: ", ")
+    }
+
+    private func renewalsText(_ renewals: Renewals) -> String {
+        guard let next = renewals.items.min(by: { $0.due < $1.due }) else {
+            return renewals.error ?? "Nothing coming up"
+        }
+        return "\(next.name) \(DateText.day(next.due))"
+    }
+
+    private func percent(_ fraction: Double) -> String { "\(Int((fraction * 100).rounded()))%" }
+
+    @ViewBuilder
+    private func destination(_ place: HomePlace) -> some View {
+        switch place {
+        case .services:
+            ServicesView(store: services, uptime: status.status?.uptime)
+        case .service(let name):
+            ServiceScreen(name: name, store: services, known: status.status?.services.degraded.first { $0.name == name })
+        case .backups:
+            BackupsView(backup: status.status?.backup, now: status.status?.generatedAt ?? Date(), actions: actions)
+        case .server:
+            ServerView(status: status.status)
+        case .renewals:
+            RenewalsView(renewals: status.status?.renewals)
+        }
+    }
+}
+
+/// One problem, with its fix on the row when there is an obvious one.
+private struct ProblemRow: View {
+    let finding: Finding
+    let services: ServicesStore
+    let open: () -> Void
+
+    var body: some View {
+        // two buttons side by side, so the fix never opens the screen by accident
+        HStack(spacing: 0) {
+            Button(action: open) {
+                InfoRow(icon: finding.level == .broken ? "xmark.circle.fill" : "exclamationmark.triangle.fill",
+                        iconStyle: AnyShapeStyle(finding.level == .broken ? Color.red : Color.orange),
+                        title: finding.title, emphasized: true, detail: finding.detail) {
+                    if finding.restart == nil { Chevron() }
+                }
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("\(finding.level == .broken ? "Broken" : "Warning"): \(finding.title). \(finding.detail)")
+            if let name = finding.restart {
+                RestartButton(name: name, store: services).padding(.trailing, 14)
+            }
+        }
+    }
+}
+
+private struct ActionTile: View {
+    let action: HomelabAction
+    let store: ActionsStore
+
+    var body: some View {
+        // A lookup is run for its output, so that opens by itself. Longer or riskier
+        // actions report in the bar above the tabs instead.
+        RunButton(action: action, store: store, showOutput: action.kind == "command" && !action.needsConfirmation) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Image(systemName: action.symbol).font(.title3).foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    Spacer()
+                    indicator
+                }
+                Spacer(minLength: 14)
+                Text(action.label)
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
+        }
+        .buttonStyle(PressableStyle())
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: 22))
+        .contextMenu { ActionMenu(action: action, store: store) }
+    }
+
+    /// Only this session's result: an old check mark would read as "is on".
+    @ViewBuilder
+    private var indicator: some View {
+        if store.isRunning(action.id) {
+            ProgressView()
+        } else if store.errors[action.id] != nil {
+            JobSymbol(state: .failed)
+        } else if let result = store.results[action.id] {
+            JobSymbol(state: result.state)
+        }
+    }
+}

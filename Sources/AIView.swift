@@ -1,0 +1,174 @@
+import SwiftUI
+import UIKit
+
+/// Who answers for every app at home, what is left of each quota, and one tap to
+/// change it. The order never changes, so a card does not move under the finger.
+struct AIView: View {
+    let store: AIStore
+
+    var body: some View {
+        Group {
+            if let status = store.status {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let error = store.loadError {
+                            Label("Not updated: \(error)", systemImage: "wifi.slash")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                        }
+                        ForEach(status.choices) { choice in
+                            AIChoiceCard(choice: choice, active: status.active, store: store)
+                        }
+                    }
+                    .frame(maxWidth: 700)
+                    .padding(.horizontal)
+                    .padding(.bottom)
+                    .frame(maxWidth: .infinity)
+                }
+            } else if store.unsupported {
+                ContentUnavailableView("Not on this server yet", systemImage: "sparkles",
+                                       description: Text("The server does not offer a choice of AI."))
+            } else if let error = store.loadError {
+                ContentUnavailableView {
+                    Label("Can't load AI", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Retry") { Task { await store.load() } }
+                }
+            } else if !AppSettings.shared.isConfigured {
+                ContentUnavailableView("Not connected", systemImage: "sparkles",
+                                       description: Text("Add the server in Settings on Home first."))
+            } else {
+                ProgressView().controlSize(.large)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("AI")
+        .navigationSubtitle("Answers for every app at home")
+        .refreshable { await store.load() }
+        .autoRefresh(every: .seconds(60)) { await store.load() }
+        .sensoryFeedback(.success, trigger: store.switched)
+        .sensoryFeedback(.error, trigger: store.refused)
+    }
+}
+
+private struct AIChoiceCard: View {
+    let choice: AIChoice
+    let active: AIChoice?
+    let store: AIStore
+
+    private var inUse: Bool { active?.id == choice.id }
+    private var testing: Bool { store.switching == choice.id && !inUse }
+    private var keepsAnswering: String { active?.label ?? "The current one" }
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        name
+                        Spacer(minLength: 0)
+                        control
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        name
+                        control
+                    }
+                }
+                messages
+                ForEach(choice.quotas) { QuotaMeter(quota: $0) }
+            }
+            .padding(18)
+        }
+        .animation(.default, value: testing)
+        .animation(.default, value: inUse)
+    }
+
+    private var name: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(choice.label).font(.title3.bold())
+            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private var subtitle: String {
+        let count = choice.today ?? 0
+        let answers = count == 0 ? "No answers today" : count == 1 ? "1 answer today" : "\(count) answers today"
+        guard let model = choice.model, !model.isEmpty else { return answers }
+        return "\(answers), \(model)"
+    }
+
+    @ViewBuilder
+    private var control: some View {
+        if inUse {
+            Label("In use", systemImage: "checkmark")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.green)
+        } else if testing {
+            HStack(spacing: 10) {
+                Text(store.switchingSince, style: .timer)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 56, alignment: .trailing)
+                ProgressView()
+            }
+        } else if choice.available {
+            Button(store.refusals[choice.id] == nil ? "Use" : "Try again") { store.use(choice) }
+                .fontWeight(.semibold)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .disabled(store.switching != nil)
+                .accessibilityLabel("Use \(choice.label)")
+        } else {
+            Text("Not available").font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var messages: some View {
+        if testing {
+            Text("Testing \(choice.label) first. This can take a minute; \(keepsAnswering) keeps answering until then.")
+                .font(.subheadline)
+        }
+        if let refusal = store.refusals[choice.id] {
+            Text("Not switched. \(refusal) \(keepsAnswering) is still answering.")
+                .font(.subheadline)
+                .foregroundStyle(.red)
+        }
+        if !choice.available {
+            if let detail = choice.detail, !detail.isEmpty {
+                Text(detail).font(.subheadline).foregroundStyle(inUse ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            }
+        } else if choice.quotas.isEmpty {
+            Text(choice.id == "oracle" ? "Own server. Free, no limit, weaker answers." : "Quota not reported.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct QuotaMeter: View {
+    let quota: AIQuota
+
+    private var used: String { "\(Int(quota.usedPercent.rounded()))% used" }
+    private var resets: String? {
+        guard let date = quota.resetsAt else { return nil }
+        return date > Date() ? "Resets \(DateText.inline(date))" : "Resets any moment"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Meter(label: quota.label, fraction: quota.fraction, value: used, tint: .accentColor, warnAt: 0.85, criticalAt: 1)
+            if let resets {
+                Text(resets).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(quota.label) limit")
+        .accessibilityValue([used, resets].compactMap { $0 }.joined(separator: ", "))
+    }
+}

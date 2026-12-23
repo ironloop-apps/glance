@@ -1,0 +1,182 @@
+import SwiftUI
+import UIKit
+
+struct BackupsView: View {
+    let backup: Backup?
+    /// The server's clock at generation, so staleness does not depend on the phone's.
+    let now: Date
+    let actions: ActionsStore
+
+    var body: some View {
+        List {
+            if let backup {
+                if let error = backup.error {
+                    Section { Text(error).foregroundStyle(.orange) }
+                }
+                Section {
+                    if backup.latestRuns.isEmpty { Text("No runs recorded").foregroundStyle(.secondary) }
+                    ForEach(backup.latestRuns) { BackupRow(run: $0, stale: backup.isStale($0, now: now)) }
+                    if let next = backup.nextRun {
+                        LabeledContent("Next run", value: DateText.moment(next))
+                    }
+                } header: {
+                    Text("Latest")
+                }
+                if !actions.backupActions.isEmpty {
+                    Section("Run") {
+                        ForEach(actions.backupActions) { ActionRow(action: $0, store: actions) }
+                    }
+                }
+                if !backup.history.isEmpty {
+                    Section("History") {
+                        ForEach(backup.history.reversed()) { BackupRow(run: $0, stale: false) }
+                    }
+                }
+            }
+        }
+        .overlay { if backup == nil { ProgressView() } }
+        .navigationTitle("Backups")
+    }
+}
+
+struct BackupRow: View {
+    let run: BackupRun
+    let stale: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            BackupSymbol(result: run.result).frame(width: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(run.job.capitalized)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                if stale {
+                    Text("Overdue").font(.subheadline).foregroundStyle(.orange)
+                }
+                if !run.failedDestinations.isEmpty {
+                    Text("Did not reach \(run.failedDestinations.joined(separator: ", "))")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .contextMenu {
+            if let id = run.snapshotId {
+                Button("Copy snapshot \(id)", systemImage: "doc.on.doc") { UIPasteboard.general.string = id }
+            }
+        }
+    }
+
+    private var detail: String {
+        let when = DateText.moment(run.startedAt)
+        return run.result == .running ? "\(when), running" : "\(when), took \(DateText.duration(run.durationS))"
+    }
+}
+
+private struct BackupSymbol: View {
+    let result: BackupResult
+
+    var body: some View {
+        switch result {
+        case .ok: Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Fine")
+        case .partial: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Incomplete")
+        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Failed")
+        case .running: ProgressView()
+        }
+    }
+}
+
+struct ServerView: View {
+    let status: Status?
+
+    var body: some View {
+        List {
+            if let system = status?.system {
+                if let error = system.error {
+                    Section { Text(error).foregroundStyle(.orange) }
+                }
+                Section {
+                    if system.memTotal > 0 {
+                        Meter(label: "Memory", fraction: system.memFraction,
+                              value: "\(ByteText.file(system.memUsed)) of \(ByteText.file(system.memTotal))", warnAt: 0.95, criticalAt: 1.01)
+                    }
+                    LabeledContent("Load", value: String(format: "%.2f now, %.2f over 5 min", system.load1, system.load5))
+                }
+                if !system.disks.isEmpty {
+                    Section("Storage") {
+                        ForEach(system.disks) { disk in
+                            Meter(label: disk.mount.capitalized, fraction: disk.usedFraction,
+                                  value: "\(ByteText.file(disk.free)) free")
+                        }
+                    }
+                }
+            }
+            ForEach(status?.hosts ?? []) { host in
+                Section {
+                    if host.status == "up" {
+                        meter("CPU", host.cpuPercent)
+                        meter("Memory", host.memPercent)
+                        meter("Disk", host.diskPercent)
+                    } else {
+                        Label("Not reporting (\(host.status))", systemImage: "xmark.circle.fill").foregroundStyle(.red)
+                    }
+                } header: {
+                    Text(host.name)
+                } footer: {
+                    if host.status == "up" { Text(facts(host)) }
+                }
+            }
+        }
+        .overlay { if status == nil { ProgressView() } }
+        .navigationTitle("Server")
+        .navigationSubtitle(status.map { "Up \(DateText.duration($0.system.uptimeS))" } ?? "")
+    }
+
+    private func meter(_ label: String, _ percent: Double) -> some View {
+        Meter(label: label, fraction: percent / 100, value: "\(Int(percent.rounded()))%")
+    }
+
+    private func facts(_ host: HostSystem) -> String {
+        var parts = ["Up \(DateText.duration(host.uptimeS))"]
+        if let load = host.load1 { parts.append(String(format: "load %.2f", load)) }
+        if let temp = host.tempC { parts.append(String(format: "%.0f °C", temp)) }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// Editing lives in the subscription tracker; rows open it there.
+struct RenewalsView: View {
+    let renewals: Renewals?
+
+    var body: some View {
+        List {
+            if let error = renewals?.error {
+                Section { Text(error).foregroundStyle(.orange) }
+            }
+            ForEach(items) { renewal in
+                if let url = renewal.url {
+                    Link(destination: url) { row(renewal) }.foregroundStyle(.primary)
+                } else {
+                    row(renewal)
+                }
+            }
+        }
+        .overlay {
+            if items.isEmpty, renewals?.error == nil {
+                ContentUnavailableView("Nothing coming up", systemImage: "creditcard")
+            }
+        }
+        .navigationTitle("Renewals")
+    }
+
+    private var items: [Renewal] { (renewals?.items ?? []).sorted { $0.due < $1.due } }
+
+    private func row(_ renewal: Renewal) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            EdgePair(leading: renewal.name, trailing: renewal.amount ?? "")
+            Text("\(renewal.due.formatted(date: .abbreviated, time: .omitted)), \(DateText.day(renewal.due))")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .contentShape(.rect)
+    }
+}

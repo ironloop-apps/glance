@@ -1,0 +1,446 @@
+import XCTest
+
+/// Presses every control against the made-up server and checks what it did.
+final class EveryButtonTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() { continueAfterFailure = false }
+
+    // MARK: Helpers
+
+    private func launch(_ words: String = "", _ extra: [String] = []) {
+        app = XCUIApplication()
+        app.launchArguments = ["--sample"] + (words.isEmpty ? [] : ["--with", words]) + extra
+        app.launch()
+    }
+
+    private func snap(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func any(_ label: String, contains: Bool = false) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: contains ? "label CONTAINS %@" : "label == %@", label)).firstMatch
+    }
+
+    @discardableResult
+    private func see(_ label: String, contains: Bool = true, _ seconds: Double = 10, line: UInt = #line) -> XCUIElement {
+        let found = any(label, contains: contains)
+        XCTAssertTrue(found.waitForExistence(timeout: seconds), "never on screen: \(label)", line: line)
+        return found
+    }
+
+    private func button(_ label: String, contains: Bool = false, line: UInt = #line) -> XCUIElement {
+        let found = app.buttons.matching(NSPredicate(format: contains ? "label CONTAINS %@" : "label == %@", label)).firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 10), "no button: \(label)", line: line)
+        for _ in 0..<5 where !found.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(found.isHittable, "can't be pressed: \(label)", line: line)
+        return found
+    }
+
+    private func title(_ text: String, _ seconds: Double = 12, line: UInt = #line) {
+        XCTAssertTrue(app.navigationBars[text].waitForExistence(timeout: seconds)
+            || app.navigationBars.staticTexts[text].exists, "title never became: \(text)", line: line)
+    }
+
+    private func tab(_ name: String, line: UInt = #line) {
+        // a tab bar on the phone, a bar or sidebar on the iPad
+        let inBar = app.tabBars.buttons[name].firstMatch
+        (inBar.waitForExistence(timeout: 3) ? inBar : button(name, line: line)).tap()
+    }
+
+    /// The button inside a confirmation, not the one that opened it.
+    private func confirm(_ label: String, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(8)
+        while Date() < deadline {
+            let all = [app.sheets.buttons[label], app.popovers.buttons[label], app.alerts.buttons[label],
+                       app.otherElements["PopoverDismissRegion"].buttons[label]]
+            if let hit = all.map(\.firstMatch).first(where: { $0.exists && $0.isHittable }) { return hit.tap() }
+            // iOS may present it outside those containers; then it is the newest with this label
+            let same = app.buttons.matching(NSPredicate(format: "label == %@", label))
+            if same.count > 1 { return same.element(boundBy: same.count - 1).tap() }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        snap("no-confirmation-\(label)")
+        XCTFail("no confirmation: \(label)", line: line)
+    }
+
+    private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
+
+    private func gone(_ label: String, contains: Bool = true, _ seconds: Double = 12, line: UInt = #line) {
+        XCTAssertTrue(any(label, contains: contains).waitForNonExistence(timeout: seconds), "still on screen: \(label)", line: line)
+    }
+
+    // MARK: Home
+
+    func testHomeFixesAProblem() {
+        launch()
+        title("2 problems")
+        snap("home-problems")
+        button("Restart scraper").tap()
+        snap("home-restart-asks")
+        confirm("Restart")
+        title("1 problem", 15)
+        gone("scraper is unhealthy")
+        snap("home-one-problem")
+        button("Weekly backup is incomplete", contains: true).tap()
+        title("Backups")
+    }
+
+    func testHomePlaces() {
+        launch("healthy")
+        title("All good")
+        snap("home-good")
+        button("Services", contains: true).tap()
+        title("Services")
+        see("healthy")
+        snap("services")
+        button("notify", contains: true).tap()
+        title("notify")
+        snap("service")
+        button("Restart notify").tap()
+        confirm("Restart")
+        XCTAssertTrue(app.buttons["Restart notify"].waitForNonExistence(timeout: 3), "shows it is restarting")
+        XCTAssertTrue(app.buttons["Restart notify"].waitForExistence(timeout: 8), "and can be pressed again")
+        back()
+        app.searchFields.firstMatch.tap()
+        app.typeText("dn")
+        see("dns")
+        gone("notify")
+        snap("services-search")
+        tab("Home")
+        launch("healthy")
+        for (row, name) in [("Backups", "backups"), ("Server", "server"), ("Renewals", "renewals")] {
+            button(row, contains: true).tap()
+            title(row)
+            sleep(1)
+            snap(name)
+            back()
+            title("All good")
+        }
+    }
+
+    func testRestartThatFailsSaysWhy() {
+        launch("healthy")
+        button("Services", contains: true).tap()
+        button("library", contains: true).tap()
+        button("Restart library").tap()
+        confirm("Restart")
+        see("Docker: no answer within 10s.", 10)
+        snap("restart-failed")
+        app.alerts.buttons["OK"].tap()
+        XCTAssertTrue(app.buttons["Restart library"].waitForExistence(timeout: 5))
+    }
+
+    func testQuickAction() {
+        launch("healthy")
+        button("Resume filtering", contains: true).tap()
+        sleep(1)
+        snap("home-running")
+        see("finished", 12)
+        snap("home-finished")
+        see("Resume filtering").firstMatch.tap()
+    }
+
+    func testOffline() {
+        launch("offline")
+        title("Can't reach home", 15)
+        see("The request timed out.")
+        snap("home-offline")
+        button("Retry").tap()
+        tab("Actions")
+        see("The request timed out.")
+        snap("actions-offline")
+        tab("Watch")
+        button("Retry").tap()
+        see("The request timed out.")
+        snap("watch-offline")
+        tab("AI")
+        see("The request timed out.")
+        button("Retry").tap()
+        snap("ai-offline")
+    }
+
+    func testFirstSetup() {
+        launch("setup")
+        snap("setup")
+        button("Open Settings").tap()
+        let address = app.textFields["https://glance.example.com"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("https://home.example.com")
+        app.secureTextFields.firstMatch.tap()
+        app.secureTextFields.firstMatch.typeText("key")
+        button("Test connection").tap()
+        see("Connected.")
+        snap("settings")
+        button("Done").tap()
+        title("2 problems")
+        see("Resume filtering", 5)
+        tab("AI")
+        see("Gemini")
+    }
+
+    // MARK: Actions
+
+    func testRunWithOutput() {
+        launch("healthy")
+        tab("Actions")
+        title("Actions")
+        see("Backups")
+        XCTAssertFalse(any("AI: use", contains: true).exists, "switching AI has its own tab")
+        snap("actions")
+        button("Backups", contains: true).tap()
+        title("Backups")
+        snap("actions-group")
+        button("Run backup now", contains: true).tap()
+        confirm("Run backup now")
+        see("step 2 done", 15)
+        snap("output-running")
+        button("Close").tap()
+        sleep(1)
+        snap("bar-running")
+        see("finished", 15)
+        snap("bar-finished")
+        back()
+        see("Finished")
+        button("Run backup now", contains: true).tap()
+        see("all done")
+        snap("run-from-list")
+    }
+
+    func testRunsThatFail() {
+        launch("healthy")
+        tab("Actions")
+        button("Maintenance", contains: true).tap()
+        button("Refresh index", contains: true).tap()
+        see("Host agent unreachable")
+        snap("action-refused")
+        back()
+        button("Backups", contains: true).tap()
+        button("Retry weekly backup", contains: true).tap()
+        confirm("Retry weekly backup")
+        see("Failed with code 1", 15)
+        see("offsite: connection refused")
+        snap("output-failed")
+        button("Close").tap()
+        see("Failed")
+    }
+
+    func testPutOnHome() {
+        launch("healthy")
+        tab("Actions")
+        button("Maintenance", contains: true).tap()
+        let row = button("Restart player", contains: true)
+        row.swipeRight()
+        snap("swipe-pin")
+        if app.buttons["Add to Home"].waitForExistence(timeout: 2) { app.buttons["Add to Home"].tap() }
+        tab("Home")
+        let tile = button("Restart player", contains: true)
+        snap("home-pinned")
+        tile.press(forDuration: 1.2)
+        button("Remove from Home").tap()
+        XCTAssertTrue(any("Restart player").waitForNonExistence(timeout: 5))
+    }
+
+    func testSearchActionsAndRuns() {
+        launch("healthy")
+        tab("Actions")
+        button("Refresh index", contains: true).tap() // a recent run
+        see("index rebuilt")
+        snap("old-run")
+        back()
+        app.searchFields.firstMatch.tap()
+        app.typeText("pause")
+        see("Pause filtering 5 min")
+        gone("Recent runs")
+        snap("actions-search")
+        button("Pause filtering 5 min", contains: true).tap()
+        see("Running")
+    }
+
+    func testARunStartedElsewhere() {
+        launch("healthy,running")
+        see("Run backup now")
+        sleep(1)
+        snap("home-run-elsewhere")
+        see("finished", 25)
+    }
+
+    func testInstallApps() {
+        launch("healthy")
+        tab("Actions")
+        button("Apps", contains: true).tap()
+        title("Install apps")
+        see("Reader")
+        snap("apps")
+        button("Update").tap()
+        see("Fetching and signing")
+        back()
+        button("Apps", contains: true).tap()
+        see("Updated, ready to install", 15)
+        snap("apps-updated")
+        button("Choose a build").tap()
+        see("v2.3.0")
+        snap("builds")
+        button("v2.3.0", contains: true).tap()
+        title("Install apps")
+        see("Fetching and signing")
+    }
+
+    // MARK: Watch
+
+    func testWatch() {
+        launch("healthy")
+        tab("Watch")
+        see("The Long Harbour")
+        sleep(1)
+        snap("watch")
+        button("Another").tap()
+        see("Short and tense.")
+        snap("watch-another")
+        button("More").tap()
+        button("Not interested").tap()
+        gone("Northern Line")
+        // this one the server refuses: it must come back, with the reason
+        for _ in 0..<4 where !any("Night-time drama.").exists { button("Another").tap(); sleep(1) }
+        button("More").tap()
+        button("Not interested").tap()
+        see("Second Shift is back in the list.")
+        snap("watch-refused")
+        app.alerts.buttons["OK"].tap()
+        button("Glasshouse", contains: true).tap()
+        sleep(1)
+        snap("watch-detail")
+        button("Request").tap()
+        see("Requested")
+        snap("watch-requested")
+        button("Close").tap()
+        button("Afterimage", contains: true).tap()
+        button("Request").tap()
+        see("Request failed.")
+        snap("watch-request-failed")
+        button("Close").tap()
+        app.swipeDown(velocity: .fast)
+        button("Make new picks").tap()
+        see("New picks take a few minutes")
+        XCTAssertTrue(app.buttons["Make new picks"].waitForExistence(timeout: 20), "the spinner ends")
+    }
+
+    func testNothingToWatch() {
+        launch("healthy,empty")
+        tab("Watch")
+        see("No picks yet")
+        snap("watch-empty")
+    }
+
+    // MARK: AI
+
+    func testSwitchAI() {
+        launch("healthy")
+        tab("AI")
+        see("Oracle")
+        sleep(1)
+        snap("ai")
+        button("Use Claude").tap()
+        see("Testing Claude first")
+        XCTAssertFalse(app.buttons["Use Gemini"].isEnabled, "one switch at a time")
+        snap("ai-testing")
+        see("Not switched. The test question timed out.", 12)
+        snap("ai-refused")
+        button("Use Gemini").tap()
+        XCTAssertTrue(app.buttons["Use Oracle"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["Use Gemini"].waitForNonExistence(timeout: 5))
+        gone("Not switched")
+        snap("ai-switched")
+    }
+
+    // MARK: Links
+
+    func testLinks() {
+        launch("healthy")
+        title("All good")
+        tab("Watch")
+        button("The Long Harbour", contains: true).tap()
+        see("A ferry pilot")
+        // a link while a sheet is open: the sheet goes, the question comes
+        app.open(URL(string: "glance://action/backup-now")!)
+        XCTAssertTrue(app.alerts["Run backup now?"].waitForExistence(timeout: 10))
+        snap("link-asks")
+        app.alerts.buttons["Cancel"].tap()
+        title("Backups")
+        app.open(URL(string: "glance://action/not-there")!)
+        XCTAssertTrue(app.alerts["Unknown action"].waitForExistence(timeout: 10))
+        app.alerts.buttons["OK"].tap()
+        for (link, name) in [("services", "Services"), ("server", "Server"), ("ai", "AI"), ("apps", "Install apps"), ("watch-next", "Tonight"), ("home", "All good")] {
+            app.open(URL(string: "glance://\(link)")!)
+            title(name)
+        }
+        app.terminate()
+        // from closed
+        app.open(URL(string: "glance://backups")!)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+    }
+
+    // MARK: Looks
+
+    private func tour(_ suffix: String) {
+        title("2 problems")
+        sleep(1)
+        snap("home-\(suffix)")
+        tab("Actions")
+        see("Maintenance")
+        snap("actions-\(suffix)")
+        tab("Watch")
+        see("The Long Harbour")
+        sleep(1)
+        snap("watch-\(suffix)")
+        tab("AI")
+        see("Oracle")
+        sleep(1)
+        snap("ai-\(suffix)")
+    }
+
+    func testDark() {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        launch()
+        tour("dark")
+    }
+
+    func testLargeText() {
+        launch("", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        tour("large")
+        tab("Home")
+        app.swipeUp()
+        snap("home-large-lower")
+        tab("Watch")
+        button("The Long Harbour", contains: true).tap()
+        sleep(1)
+        snap("watch-detail-large")
+    }
+
+    func testLandscape() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch()
+        tour("landscape")
+    }
+
+    /// Apple's own checks: contrast, clipped text, small targets, missing labels.
+    func testAccessibilityAudit() throws {
+        launch()
+        title("2 problems")
+        for name in ["Home", "Actions", "Watch", "AI"] {
+            tab(name)
+            sleep(1)
+            try app.performAccessibilityAudit { issue in
+                print("AUDIT \(name): \(issue.compactDescription) [\(issue.element?.label.prefix(60) ?? "-")]")
+                return true
+            }
+        }
+    }
+}

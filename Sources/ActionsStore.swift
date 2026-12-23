@@ -1,0 +1,250 @@
+import Foundation
+import Observation
+
+struct ActionGroup: Identifiable {
+    let name: String
+    let actions: [HomelabAction]
+
+    var id: String { name }
+    /// App installs are listed with the actions that build apps.
+    var isApps: Bool { name.lowercased() == "apps" }
+}
+
+/// The output sheet: which action it follows. Runs of actions the server no
+/// longer lists still need a title.
+struct ShownRun: Identifiable {
+    let id: String
+    let title: String
+}
+
+@Observable
+final class ActionsStore {
+    private(set) var actions: [HomelabAction] = []
+    private(set) var recent: [Job] = []
+    private(set) var loaded = false
+    private(set) var loadError: String?
+    /// Latest job of each action that is in flight, for progress on its row.
+    private(set) var running: [String: Job?] = [:]
+    /// Last finished run of each action this session, for its row.
+    private(set) var results: [String: Job] = [:]
+    /// Why an action could not be started or followed.
+    private(set) var errors: [String: String] = [:]
+    /// The run that just ended; drives the haptic.
+    private(set) var finished: Job?
+    /// A result the bar above the tabs still has to show.
+    private(set) var announced: Job?
+    /// The output sheet, on whatever tab is open.
+    var shown: ShownRun? {
+        didSet { if let shown, announced?.action == shown.id { announced = nil } }
+    }
+
+    /// Actions on Home, in order. Nil until the first change: then the server's
+    /// quick actions are used.
+    private var pinnedIDs: [String]? {
+        didSet { UserDefaults.standard.set(pinnedIDs, forKey: Self.pinnedKey) }
+    }
+    /// Runs that ended before this were already shown, so a run that finished
+    /// while the app was closed is announced once.
+    private var seenUntil: Date {
+        didSet { UserDefaults.standard.set(seenUntil, forKey: Self.seenKey) }
+    }
+
+    private static let pinnedKey = "pinnedActions"
+    private static let seenKey = "runsSeenUntil"
+    private let settings: AppSettings
+
+    init(settings: AppSettings = .shared) {
+        self.settings = settings
+        pinnedIDs = UserDefaults.standard.stringArray(forKey: Self.pinnedKey)
+        let seen = UserDefaults.standard.object(forKey: Self.seenKey) as? Date
+        seenUntil = seen ?? Date()
+        // or every launch would count as the first and announce nothing
+        if seen == nil { UserDefaults.standard.set(seenUntil, forKey: Self.seenKey) }
+    }
+
+    // MARK: Reading
+
+    func isRunning(_ id: String) -> Bool { running.keys.contains(id) }
+
+    /// The run in flight, else the newest one known for this action.
+    func latest(_ id: String) -> Job? {
+        if let now = running[id] ?? nil { return now }
+        return ([results[id]].compactMap { $0 } + recent.filter { $0.action == id })
+            .max { $0.startedAt < $1.startedAt }
+    }
+
+    func label(for id: String) -> String {
+        actions.first { $0.id == id }?.label ?? id
+    }
+
+    /// The AI tab does this job, and shows what each choice has left.
+    private func hasOwnTab(_ action: HomelabAction) -> Bool { action.id.hasPrefix("ai-") }
+
+    /// What the Actions tab lists.
+    var listed: [HomelabAction] { actions.filter { !hasOwnTab($0) } }
+
+    /// Server order decides both the group order and the order inside one.
+    var groups: [ActionGroup] {
+        var order: [String] = []
+        var byName: [String: [HomelabAction]] = [:]
+        for action in listed {
+            let name = action.group ?? "Other"
+            if byName[name] == nil { order.append(name) }
+            byName[name, default: []].append(action)
+        }
+        return order.map { ActionGroup(name: $0, actions: byName[$0] ?? []) }
+    }
+
+    var backupActions: [HomelabAction] {
+        actions.filter { ($0.group ?? "").localizedCaseInsensitiveContains("backup") }
+    }
+
+    var pinned: [HomelabAction] {
+        guard let pinnedIDs else { return actions.filter { $0.quick ?? false } }
+        return pinnedIDs.compactMap { id in actions.first { $0.id == id } }
+    }
+
+    func isPinned(_ id: String) -> Bool { pinned.contains { $0.id == id } }
+
+    func togglePin(_ id: String) {
+        // keep pins of actions that are missing right now, e.g. from an old server
+        var ids = pinnedIDs ?? pinned.map(\.id)
+        if let index = ids.firstIndex(of: id) { ids.remove(at: index) } else { ids.append(id) }
+        pinnedIDs = ids
+    }
+
+    /// The newest run in flight, for the bar above the tabs.
+    var barAction: String? {
+        running.max { ($0.value?.startedAt ?? .distantFuture) < ($1.value?.startedAt ?? .distantFuture) }?.key
+    }
+
+    var barVisible: Bool { !running.isEmpty || announced != nil }
+
+    // MARK: Loading
+
+    @MainActor
+    func load() async {
+        guard settings.isConfigured else { return }
+        do {
+            actions = try await settings.client.actions().actions
+            loaded = true
+            loadError = nil
+        } catch {
+            if isCancellation(error) { return }
+            loadError = error.localizedDescription
+        }
+        await loadRecent()
+    }
+
+    @MainActor
+    private func loadRecent() async {
+        // older servers have no such endpoint; the list is optional
+        guard let list = try? await settings.client.recentJobs() else { return }
+        recent = list.jobs
+        // runs started before this launch, or from somewhere else
+        for job in recent where job.isRunning && !isRunning(job.action) {
+            running.updateValue(job, forKey: job.action)
+            // contact is back
+            errors[job.action] = nil
+            Task { await follow(job) }
+        }
+        if let job = recent.filter({ !$0.isRunning && ($0.endedAt ?? .distantPast) > seenUntil })
+            .max(by: { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) }) {
+            announce(job)
+        }
+    }
+
+    // MARK: Running
+
+    /// Fires immediately and tracks the job in the background, so the tap never
+    /// waits on the network and other actions stay usable.
+    @MainActor
+    func run(_ action: HomelabAction, showOutput: Bool = false) {
+        guard !isRunning(action.id) else { return }
+        running.updateValue(nil, forKey: action.id)
+        errors[action.id] = nil
+        if showOutput { show(action.id) }
+        Task {
+            do {
+                let job = try await settings.client.run(action: action.id)
+                running.updateValue(job, forKey: action.id)
+                await follow(job)
+            } catch {
+                running.removeValue(forKey: action.id)
+                if !isCancellation(error) { errors[action.id] = error.localizedDescription }
+            }
+        }
+    }
+
+    func show(_ id: String) {
+        shown = ShownRun(id: id, title: label(for: id))
+    }
+
+    /// Follows a run that is already in `running` until it ends.
+    @MainActor
+    private func follow(_ job: Job) async {
+        do {
+            let done = try await settle(job) { [weak self] in
+                self?.running.updateValue($0, forKey: job.action)
+            }
+            running.removeValue(forKey: job.action)
+            errors[job.action] = nil
+            results[job.action] = done
+            finished = done
+            announce(done)
+        } catch {
+            running.removeValue(forKey: job.action)
+            if !isCancellation(error) {
+                errors[job.action] = "Lost contact with the server. The run may still be going."
+            }
+        }
+        await loadRecent()
+    }
+
+    /// Polls until the job ends. A dropped connection is not a failed job, so a
+    /// few errors in a row are tolerated.
+    @MainActor
+    private func settle(_ job: Job, update: (Job) -> Void) async throws -> Job {
+        var current = job
+        var failures = 0
+        while current.isRunning {
+            try await Task.sleep(for: .seconds(2))
+            do {
+                current = try await settings.client.job(id: job.id)
+                failures = 0
+                update(current)
+            } catch {
+                failures += 1
+                if failures >= 15 || isCancellation(error) { throw error }
+            }
+        }
+        return current
+    }
+
+    // MARK: Results
+
+    @MainActor
+    private func announce(_ job: Job) {
+        let ended = job.endedAt ?? Date()
+        guard ended > seenUntil else { return }
+        seenUntil = ended
+        // already looking at it
+        guard shown?.id != job.action else { return }
+        announced = job
+        // a failure stays until it is opened or closed
+        guard job.state != .failed else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            if announced?.id == job.id { announced = nil }
+        }
+    }
+
+    func dismissAnnouncement() { announced = nil }
+
+    /// Another server: nothing known about the old one applies.
+    @MainActor
+    func reset() {
+        actions = []; recent = []; results = [:]; errors = [:]
+        loaded = false; loadError = nil; announced = nil; shown = nil
+    }
+}

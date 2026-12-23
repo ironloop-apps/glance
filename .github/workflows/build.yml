@@ -1,0 +1,88 @@
+name: build
+
+on:
+  push:
+    # test/* builds and tests without a release
+    branches: [main, "test/**"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iphone, ipad]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -viE "beta|release_candidate|_rc" | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+      - name: Generate project
+        run: brew install xcodegen >/dev/null && xcodegen generate
+      - name: Boot simulator
+        run: |
+          UDID=$(scripts/pick-sim.sh ${{ matrix.device }})
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Press every button
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild test -project HomelabGlance.xcodeproj -scheme HomelabGlance \
+            -destination "id=$UDID" -derivedDataPath build/dd \
+            -resultBundlePath build/Test.xcresult \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+            > build/test.log 2>&1
+          status=$?
+          grep -E "error:|warning: .*(deprecat|main actor|Sendable)|Test Case .*(passed|failed)|Executed [0-9]+ test|AUDIT" build/test.log \
+            | sed 's#/Users/runner/work/[^ ]*/##' | sort -u | head -250
+          tail -n 15 build/test.log
+          exit $status
+      - name: Export screenshots
+        if: always()
+        run: scripts/export-shots.sh build/Test.xcresult build/shots > /dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.device }}
+          path: |
+            build/shots
+            build/test.log
+          retention-days: 14
+
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -viE "beta|release_candidate|_rc" | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          brew install xcodegen >/dev/null && xcodegen generate
+          # the first builds here must be newer than the ones made before this repo
+          LAST=$(gh release list -R "$GITHUB_REPOSITORY" -L 100 --json tagName --jq '[.[].tagName | select(startswith("build-")) | ltrimstr("build-") | tonumber] | max // 99')
+          N=$((LAST + 1))
+          scripts/build-ipa.sh "$N"
+          gh release create "build-$N" build/Glance.ipa --title "Build $N" \
+            --notes "Unsigned build of ${GITHUB_SHA::7}." --target "$GITHUB_SHA"

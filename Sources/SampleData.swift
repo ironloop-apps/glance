@@ -1,0 +1,182 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// What the made-up server knows. Names here are deliberately generic: the
+/// screenshots of these screens are public.
+enum SampleData {
+    /// The samples were written around this moment; dates are moved so that it is now.
+    private static let written = "2026-10-03T12:39:57Z"
+
+    static func object(_ json: String) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(current(json).utf8))) as? [String: Any] ?? [:]
+    }
+
+    static func list(_ json: String) -> [[String: Any]] {
+        (try? JSONSerialization.jsonObject(with: Data(current(json).utf8))) as? [[String: Any]] ?? []
+    }
+
+    private static func current(_ json: String) -> String {
+        let shift = Date().timeIntervalSince(Date.iso8601Plain.date(from: written) ?? Date())
+        var out = "", rest = json[...]
+        while let hit = rest.range(of: #"20\d\d-\d\d-\d\dT[0-9:.]+Z"#, options: .regularExpression) {
+            let text = String(rest[hit])
+            let date = Date.iso8601WithFraction.date(from: text) ?? Date.iso8601Plain.date(from: text) ?? Date()
+            out += rest[..<hit.lowerBound] + Date.iso8601Plain.string(from: date.addingTimeInterval(shift))
+            rest = rest[hit.upperBound...]
+        }
+        return out + rest
+    }
+
+    static let actionsJSON = """
+    {
+      "actions": [
+        {"id":"host-uptime","group":"Checks","label":"Check host agent","description":"Runs uptime on the host; proves the agent path works","kind":"command","confirm":false},
+        {"id":"ai-use-gemini","group":"AI","label":"AI: use Gemini","kind":"http","confirm":false},
+        {"id":"backup-now","group":"Backups","label":"Run backup now","description":"Full backup to both destinations","kind":"command","confirm":true},
+        {"id":"backup-weekly-retry","group":"Backups","label":"Retry weekly backup","description":"Re-runs the weekly job","kind":"command","confirm":true},
+        {"id":"filter-pause-5","group":"DNS filter","label":"Pause filtering 5 min","description":"Disables filtering, then it re-enables itself","kind":"http","confirm":false,"quick":true},
+        {"id":"filter-pause-30","group":"DNS filter","label":"Pause filtering 30 min","kind":"http","confirm":true},
+        {"id":"filter-resume","group":"DNS filter","label":"Resume filtering","kind":"http","confirm":false,"quick":true},
+        {"id":"index-refresh","group":"Maintenance","label":"Refresh index","description":"Rebuild the search index","kind":"http","confirm":false},
+        {"id":"restart-player","group":"Maintenance","label":"Restart player","kind":"command","confirm":true,"destructive":true}
+      ]
+    }
+    """
+
+    static let jobsJSON = """
+    {
+      "jobs": [
+        {"id":"j3","action":"backup-now","state":"running","started_at":"2026-10-03T12:37:43Z","tail":["start backup on [/data]","scan finished in 4.1s: 81234 files","12.4% done, 2.1 GiB of 17.0 GiB","38.0% done, 6.5 GiB of 17.0 GiB","61.7% done, 10.5 GiB of 17.0 GiB"]},
+        {"id":"j2","action":"index-refresh","state":"succeeded","started_at":"2026-10-03T12:21:02Z","ended_at":"2026-10-03T12:25:50Z","exit_code":0,"tail":["index rebuilt, 5120 entries"]},
+        {"id":"j1","action":"backup-weekly-retry","state":"failed","started_at":"2026-10-02T19:02:00Z","ended_at":"2026-10-02T19:04:10Z","exit_code":1,"tail":["offsite: connection refused"]}
+      ]
+    }
+    """
+
+    static let appsJSON = """
+    [
+      {"id":"reader","name":"Reader","bundle_id":"com.example.reader","published":true,"install_url":"https://example.com/install/reader","state":{"tag":"v2.4.0","signed_at":"2026-10-02T09:10:00Z","size":48000000,"pinned":false}},
+      {"id":"notes","name":"Notes","bundle_id":"com.example.notes","published":true,"state":null}
+    ]
+    """
+
+    static let buildsJSON = """
+    [
+      {"selector":"tag:v2.4.0","label":"v2.4.0","kind":"release","date":"2026-10-02T09:00:00Z"},
+      {"selector":"tag:v2.3.0","label":"v2.3.0","kind":"release","date":"2026-09-20T09:00:00Z"},
+      {"selector":"run:991","label":"main 4f2a1c0","kind":"run","date":"2026-10-03T08:00:00Z"}
+    ]
+    """
+
+    // No poster addresses: the placeholder is drawn from the title.
+    static let watchNextJSON = """
+    {
+      "generatedAt": "2026-10-03T03:10:00Z",
+      "model": "small-model",
+      "refreshing": false,
+      "library": [
+        {"embyId":"1","title":"The Long Harbour","year":2021,"type":"Movie","poster":"","reason":"Slow-burn mystery like the two you finished this month.","overview":"A ferry pilot starts to doubt the story behind a wreck.","url":"https://example.com/1"},
+        {"embyId":"2","title":"Northern Line","year":2019,"type":"Movie","poster":"","reason":"Short and tense."},
+        {"embyId":"3","title":"Paper Gardens","year":2023,"type":"Series","poster":"","reason":"Gentle, one season."},
+        {"embyId":"4","title":"Second Shift","year":2017,"type":"Movie","poster":"","reason":"Night-time drama."}
+      ],
+      "discover": [
+        {"tmdbId":11,"mediaType":"tv","title":"Glasshouse","year":2024,"poster":"","overview":"A botanist returns to a failing nursery.","reason":"Small cast, one location, same writer as Paper Gardens."},
+        {"tmdbId":12,"mediaType":"movie","title":"Afterimage","year":2022,"poster":"","overview":"A photographer loses a day.","reason":"Quiet science fiction."},
+        {"tmdbId":13,"mediaType":"movie","title":"Dust Country","year":2018,"poster":"","overview":"Two brothers move a herd.","reason":"Slow western."}
+      ]
+    }
+    """
+
+    static let aiJSON = """
+    {
+      "provider": "oracle",
+      "choices": [
+        {"id":"oracle","label":"Oracle","available":true,"model":"small-model","detail":"","today":12,"quota":[]},
+        {"id":"gemini","label":"Gemini","available":true,"model":"fast-model","detail":"","today":3,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z"},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z"}]},
+        {"id":"claude","label":"Claude","available":true,"model":"strong-model","detail":"","today":0,"quota":[{"label":"5 hours","usedPercent":62,"resetsAt":"2026-10-03T14:40:00Z"},{"label":"Week","usedPercent":91,"resetsAt":"2026-10-08T09:00:00Z"}]}
+      ]
+    }
+    """
+
+    static let servicesJSON = """
+    {
+      "services": [
+        {"name":"scraper","state":"running","health":"unhealthy","status":"Up 3 hours (unhealthy)","image":"scraper:latest","project":"scraper","created_at":"2026-10-03T08:00:00Z","cpu_percent":0.4,"mem_usage":212000000,"mem_limit":16600000000},
+        {"name":"dns","state":"running","status":"Up 6 hours","image":"dns:latest","project":"dns","created_at":"2026-10-03T05:30:00Z","cpu_percent":1.2,"mem_usage":96000000,"mem_limit":16600000000},
+        {"name":"auth-server-1","state":"running","health":"healthy","status":"Up 6 hours (healthy)","image":"auth:1.2","project":"auth","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.7,"mem_usage":821000000,"mem_limit":16600000000},
+        {"name":"photos-server","state":"running","health":"healthy","status":"Up 6 hours (healthy)","image":"photos-server:1.0","project":"photos","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.1,"mem_usage":853000000,"mem_limit":16600000000},
+        {"name":"library","state":"running","health":"healthy","status":"Up 6 hours (healthy)","image":"library:latest","project":"library","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.7,"mem_usage":473000000,"mem_limit":16600000000},
+        {"name":"notify","state":"running","status":"Up 6 hours","image":"notify:latest","project":"notify","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.0,"mem_usage":18000000,"mem_limit":16600000000},
+        {"name":"monitor","state":"running","health":"healthy","status":"Up 6 hours (healthy)","image":"monitor:1","project":"monitor","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.3,"mem_usage":158000000,"mem_limit":16600000000},
+        {"name":"api","state":"running","status":"Up 2 minutes","image":"api:local","project":"api","created_at":"2026-10-03T17:35:00Z","cpu_percent":0.2,"mem_usage":64000000,"mem_limit":16600000000}
+      ]
+    }
+    """
+
+    static let json = """
+    {
+      "generated_at": "2026-10-03T12:39:57.123Z",
+      "backup": {
+        "last": {
+          "job": "daily",
+          "started_at": "2026-10-02T22:00:01Z",
+          "duration_s": 315,
+          "result": "ok",
+          "snapshot_id": "c676dd4b",
+          "destinations": {"nas": "ok", "offsite": "ok"},
+          "added_primary": "236.719 MiB",
+          "added_b2": "237.222 MiB"
+        },
+        "jobs": [
+          {"job":"daily","started_at":"2026-10-02T22:00:01Z","duration_s":315,"result":"ok","snapshot_id":"c676dd4b","destinations":{"nas":"ok","offsite":"ok"}},
+          {"job":"weekly","started_at":"2026-10-01T03:00:02Z","duration_s":1180,"result":"partial","snapshot_id":"7f21ac90","destinations":{"nas":"ok","offsite":"failed"}}
+        ],
+        "history": [
+          {"job":"weekly","started_at":"2026-09-24T03:00:02Z","duration_s":1102,"result":"ok","snapshot_id":"51b0e2aa","destinations":{"nas":"ok","offsite":"ok"}},
+          {"job":"daily","started_at":"2026-09-30T22:00:01Z","duration_s":419,"result":"ok","snapshot_id":"d9e6a09f","destinations":{"nas":"ok","offsite":"ok"}},
+          {"job":"weekly","started_at":"2026-10-01T03:00:02Z","duration_s":1180,"result":"partial","snapshot_id":"7f21ac90","destinations":{"nas":"ok","offsite":"failed"}},
+          {"job":"daily","started_at":"2026-10-02T22:00:01Z","duration_s":315,"result":"ok","snapshot_id":"c676dd4b","destinations":{"nas":"ok","offsite":"ok"}}
+        ],
+        "next_run": "2026-10-03T22:00:00Z"
+      },
+      "services": {
+        "total": 42,
+        "running": 41,
+        "degraded": [
+          {"name": "scraper", "state": "running", "health": "unhealthy", "status": "Up 3 hours (unhealthy)"}
+        ]
+      },
+      "uptime": {
+        "total": 18,
+        "up": 17,
+        "monitors": [
+          {"name":"gateway","up":true,"state":"up"},
+          {"name":"scraper","up":false,"state":"down"}
+        ]
+      },
+      "renewals": {
+        "items": [
+          {"id":1,"name":"Storage plan","price":"749","currency":"EUR","symbol":"€","due":"2026-10-18T00:00:00Z","link":"https://example.com/?subscription=1"},
+          {"id":2,"name":"Video service","price":"4.99","currency":"USD","symbol":"$","due":"2026-10-15T00:00:00Z","link":"https://example.com/?subscription=2"}
+        ]
+      },
+      "hosts": [
+        {"name":"host","status":"up","cpu_percent":23.6,"mem_percent":52.3,"disk_percent":34.9,"uptime_s":186400,"load1":0.39,"temp_c":47}
+      ],
+      "system": {
+        "uptime_s": 186400,
+        "load1": 0.39,
+        "load5": 1.10,
+        "mem_total": 16600000000,
+        "mem_used": 7300000000,
+        "disks": [
+          {"mount": "root", "size": 211000000000, "free": 138000000000},
+          {"mount": "storage", "size": 528000000000, "free": 328000000000}
+        ]
+      }
+    }
+    """
+}

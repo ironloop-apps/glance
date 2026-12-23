@@ -1,0 +1,282 @@
+import SwiftUI
+
+@Observable
+final class SideloadStore {
+    private(set) var apps: [SideloadApp] = []
+    private(set) var loadError: String?
+    private(set) var updating: Set<String> = []
+    /// How the last update of each app went.
+    private(set) var outcomes: [String: Outcome] = [:]
+    private(set) var loaded = false
+
+    struct Outcome {
+        let text: String
+        let failed: Bool
+    }
+
+    private let settings: AppSettings
+
+    init(settings: AppSettings = .shared) {
+        self.settings = settings
+    }
+
+    @MainActor
+    func reset() { apps = []; loaded = false; loadError = nil; outcomes = [:] }
+
+    @MainActor
+    func load() async {
+        guard settings.isSideloadConfigured else { return }
+        do {
+            apps = try await settings.sideloadClient.sideloadApps()
+            loadError = nil
+            loaded = true
+        } catch is CancellationError {
+            // a restarted refresh task; keep what is on screen
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    /// Fires the refresh and polls its job, so the tap never waits on a
+    /// download and a signing run, and other apps stay usable.
+    @MainActor
+    func update(_ app: SideloadApp, select: String? = nil) {
+        guard !updating.contains(app.id) else { return }
+        updating.insert(app.id)
+        outcomes[app.id] = nil
+        Task {
+            defer { updating.remove(app.id) }
+            do {
+                let client = settings.sideloadClient
+                var job = try await client.refreshSideload(app: app.id, select: select)
+                let deadline = Date().addingTimeInterval(900)
+                while job.isRunning, Date() < deadline {
+                    try await Task.sleep(for: .seconds(2))
+                    job = try await client.sideloadJob(id: job.id)
+                }
+                switch job.state {
+                case .done: outcomes[app.id] = Outcome(text: job.changed ? "Updated, ready to install" : "Already up to date", failed: false)
+                case .failed: outcomes[app.id] = Outcome(text: job.error ?? "Update failed", failed: true)
+                case .running: outcomes[app.id] = Outcome(text: "Still updating after 15 minutes. Check again later.", failed: true)
+                }
+                await load()
+            } catch {
+                outcomes[app.id] = Outcome(text: error.localizedDescription, failed: true)
+            }
+        }
+    }
+}
+
+/// Finds the app by its ID, so a link or a refresh cannot leave a dead screen.
+struct BuildsScreen: View {
+    let id: String
+    let store: SideloadStore
+
+    var body: some View {
+        if let app = store.apps.first(where: { $0.id == id }) {
+            BuildsView(app: app, store: store)
+        } else {
+            ContentUnavailableView("No such app", systemImage: "square.grid.2x2")
+        }
+    }
+}
+
+struct AppsView: View {
+    /// Outlives this screen, so an update is still shown after leaving and coming back.
+    let store: SideloadStore
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Group {
+            if !AppSettings.shared.isSideloadConfigured {
+                ContentUnavailableView(
+                    "App installs not set up",
+                    systemImage: "square.and.arrow.down",
+                    description: Text("Add the address and key under App installs in Settings.")
+                )
+            } else {
+                list
+            }
+        }
+        .navigationTitle("Install apps")
+    }
+
+    private var list: some View {
+        List {
+            if let loadError = store.loadError {
+                Section {
+                    Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+            }
+            ForEach(store.apps) { app in
+                Section {
+                    row(app)
+                    NavigationLink("Choose a build", value: ActionPlace.builds(app.id))
+                        .disabled(store.updating.contains(app.id))
+                }
+            }
+        }
+        .overlay {
+            if !store.loaded, store.loadError == nil {
+                ProgressView()
+            } else if store.loaded, store.apps.isEmpty {
+                ContentUnavailableView("No apps", systemImage: "square.grid.2x2")
+            }
+        }
+        .refreshable { await store.load() }
+        .autoRefresh(every: .seconds(60)) { await store.load() }
+    }
+
+    private func row(_ app: SideloadApp) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.name).font(.headline)
+                Text(state(of: app)).font(.subheadline).foregroundStyle(.secondary)
+                if let outcome = store.outcomes[app.id] {
+                    Text(outcome.text)
+                        .font(.subheadline)
+                        .foregroundStyle(outcome.failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                }
+            }
+            if store.updating.contains(app.id) {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Fetching and signing").font(.subheadline).foregroundStyle(.secondary)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    if let link = app.installUrl, let url = URL(string: link) {
+                        Button("Install") { openURL(url) }.buttonStyle(.borderedProminent)
+                    }
+                    Button(app.state == nil ? "Sign" : "Update") { store.update(app) }.buttonStyle(.bordered)
+                }
+                .fontWeight(.semibold)
+                .buttonBorderShape(.capsule)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func state(of app: SideloadApp) -> String {
+        guard let state = app.state else { return "Not signed yet" }
+        let chosen = state.pinned == true ? " (chosen by you)" : ""
+        return "\(state.tag)\(chosen), signed \(state.signedAt.formatted(.relative(presentation: .named)))"
+    }
+}
+
+struct BuildsView: View {
+    let app: SideloadApp
+    let store: SideloadStore
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var builds: [SideloadBuild] = []
+    @State private var loading = true
+    @State private var loadError: String?
+    @State private var page = 1
+    @State private var hasMore = true
+    @State private var manual = ""
+
+    var body: some View {
+        List {
+            if let loadError {
+                Section {
+                    Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+            }
+            Section {
+                TextField("Tag, run ID or run URL", text: $manual)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .onSubmit(useManual)
+                Button("Use this build", action: useManual)
+                    .disabled(Self.selector(from: manual) == nil)
+            } header: {
+                Text("Pick any build")
+            } footer: {
+                Text("A release tag, an Actions run ID, or a link copied from GitHub. It need not be in the lists below.")
+            }
+            section("Releases", kind: "release")
+            section("Actions runs", kind: "run")
+            if !loading, loadError == nil, builds.isEmpty {
+                Text("No builds found").foregroundStyle(.secondary)
+            }
+            if hasMore, !builds.isEmpty {
+                Button(loading ? "Loading" : "Load more") { Task { await load(page: page + 1) } }
+                    .disabled(loading)
+            }
+        }
+        .overlay { if loading, builds.isEmpty { ProgressView() } }
+        .navigationTitle(app.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        // coming back from another tab must not fetch, or drop, the pages already here
+        .task { if builds.isEmpty { await load() } }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, kind: String) -> some View {
+        let items = builds.filter { $0.kind == kind }
+        if !items.isEmpty {
+            Section(title) {
+                ForEach(items) { build in
+                    Button {
+                        store.update(app, select: build.selector)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(build.label).foregroundStyle(.primary)
+                            Spacer()
+                            if build.hasDate {
+                                Text(build.date, format: .relative(presentation: .named))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func useManual() {
+        guard let selector = Self.selector(from: manual) else { return }
+        store.update(app, select: selector)
+        dismiss()
+    }
+
+    /// Accepts "tag:x" / "run:123" as typed, a bare run ID, a run or release
+    /// URL pasted from GitHub, or a bare tag name.
+    static func selector(from raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if text.hasPrefix("tag:") || text.hasPrefix("run:") { return text }
+        if text.allSatisfy(\.isNumber) { return "run:" + text }
+        if let range = text.range(of: "/actions/runs/") {
+            let digits = String(text[range.upperBound...].prefix(while: \.isNumber))
+            if !digits.isEmpty { return "run:" + digits }
+        }
+        if let range = text.range(of: "/releases/tag/") {
+            let tag = String(text[range.upperBound...].prefix(while: { $0 != "/" && $0 != "?" && $0 != "#" }))
+            if !tag.isEmpty { return "tag:" + tag }
+        }
+        return text.contains("/") || text.contains(" ") ? nil : "tag:" + text
+    }
+
+    @MainActor
+    private func load(page next: Int = 1) async {
+        loading = true
+        defer { loading = false }
+        do {
+            let fetched = try await AppSettings.shared.sideloadClient.sideloadBuilds(app: app.id, page: next)
+            let known = Set(builds.map(\.id))
+            let fresh = fetched.filter { !known.contains($0.id) }
+            builds += fresh
+            page = next
+            hasMore = next == 1 ? !builds.isEmpty : !fresh.isEmpty
+            loadError = nil
+        } catch is CancellationError {
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+}

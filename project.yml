@@ -1,0 +1,105 @@
+name: HomelabGlance
+options:
+  bundleIdPrefix: app.ironloop
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: 1
+    GENERATE_INFOPLIST_FILE: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    SWIFT_VERSION: "5.10"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+targets:
+  HomelabGlance:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [Sources, Shared]
+    dependencies:
+      - target: GlanceShare
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1,2"
+        PRODUCT_BUNDLE_IDENTIFIER: app.ironloop.Glance
+    entitlements:
+      path: Sources/HomelabGlance.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.app.ironloop.Glance
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Glance
+        # without these the generated plist hardcodes 1 and ignores the build settings
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleIconName: AppIcon
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: app.ironloop.Glance
+            CFBundleURLSchemes: [glance]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+
+  GlanceShare:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [ShareExtension, Shared]
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1,2"
+        PRODUCT_BUNDLE_IDENTIFIER: app.ironloop.Glance.Share
+    entitlements:
+      path: ShareExtension/GlanceShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.app.ironloop.Glance
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Glance
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsImageWithMaxCount: 1
+              NSExtensionActivationSupportsFileWithMaxCount: 1
+              NSExtensionActivationSupportsMovieWithMaxCount: 1
+
+  GlanceUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [UITests]
+    dependencies:
+      - target: HomelabGlance
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: HomelabGlance
+
+schemes:
+  HomelabGlance:
+    build:
+      targets:
+        HomelabGlance: all
+        GlanceUITests: [test]
+    test:
+      targets: [GlanceUITests]

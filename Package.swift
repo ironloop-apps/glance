@@ -1,0 +1,14 @@
+// swift-tools-version:5.9
+// Runs the logic tests on a desktop with `swift test`. The app itself is built from project.yml.
+import PackageDescription
+
+let package = Package(
+    name: "Glance",
+    targets: [
+        .target(name: "Glance", path: ".",
+                exclude: ["Tests", "UITests", "ShareExtension", "docs", "scripts", "README.md", "project.yml"],
+                sources: ["Shared", "Sources/Findings.swift", "Sources/ActionsStore.swift", "Sources/AIStore.swift",
+                          "Sources/SampleData.swift", "Sources/SampleServer.swift"]),
+        .testTarget(name: "GlanceTests", dependencies: ["Glance"], path: "Tests"),
+    ]
+)

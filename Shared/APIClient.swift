@@ -1,0 +1,257 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+enum APIError: LocalizedError {
+    case notConfigured
+    case unauthorized
+    /// A status code, with the server's own words when it gave any.
+    case server(Int, String? = nil)
+    case transport(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured: "No server configured"
+        case .unauthorized: "API key rejected"
+        case .server(_, let words?): words
+        case .server(502, nil), .server(503, nil), .server(504, nil): "The server is not answering."
+        case .server(let code, nil): "The server answered with an error (\(code))."
+        case .transport(let message): message
+        }
+    }
+}
+
+struct APIClient {
+    /// Answers instead of the network, in tests.
+    static var stand: ((URLRequest) async throws -> (Data, Int))?
+
+    var baseURL: String
+    var apiKey: String
+
+    func services() async throws -> ServiceList {
+        try await get("/api/v1/services")
+    }
+
+    func restart(service name: String) async throws {
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        _ = try await send(path: "/api/v1/services/\(encoded)/restart", method: "POST")
+    }
+
+    func actions() async throws -> ActionList {
+        try await get("/api/v1/actions")
+    }
+
+    func run(action id: String) async throws -> Job {
+        let data = try await send(path: "/api/v1/actions/\(id)", method: "POST")
+        return try Self.decoder.decode(Job.self, from: data)
+    }
+
+    func job(id: String) async throws -> Job {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await get("/api/v1/jobs/\(encoded)")
+    }
+
+    func recentJobs() async throws -> JobList {
+        try await get("/api/v1/jobs")
+    }
+
+    func captureTargets() async throws -> CaptureTargetList {
+        try await get("/api/v1/capture/targets")
+    }
+
+    func capture(
+        to target: String,
+        url: String = "",
+        text: String = "",
+        filename: String = "",
+        data: Data? = nil
+    ) async throws -> CaptureResult {
+        var body: [String: String] = [:]
+        if !url.isEmpty { body["url"] = url }
+        if !text.isEmpty { body["text"] = text }
+        if let data {
+            body["filename"] = filename.isEmpty ? "upload.bin" : filename
+            body["data"] = data.base64EncodedString()
+        }
+        let data = try await send(path: "/api/v1/capture/\(target)", method: "POST",
+                                  body: try JSONEncoder().encode(body))
+        return try Self.decoder.decode(CaptureResult.self, from: data)
+    }
+
+    func sideloadApps() async throws -> [SideloadApp] {
+        try await get("/api/apps")
+    }
+
+    func sideloadBuilds(app id: String, page: Int = 1) async throws -> [SideloadBuild] {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await get("/api/apps/\(encoded)/builds?page=\(page)")
+    }
+
+    /// With no selector the server follows the app's track and unpins it.
+    func refreshSideload(app id: String, select: String? = nil) async throws -> SideloadJob {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        var path = "/api/apps/\(encoded)/refresh"
+        if let select { path += "?select=" + (select.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? select) }
+        let data = try await send(path: path, method: "POST")
+        return try Self.decoder.decode(SideloadJob.self, from: data)
+    }
+
+    func sideloadJob(id: String) async throws -> SideloadJob {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await get("/api/jobs/\(encoded)")
+    }
+
+    func watchNext() async throws -> WatchNext {
+        try await get("/api/v1/watch-next")
+    }
+
+    /// Starts a regeneration on the server; it runs for minutes, so poll `watchNext()`.
+    func refreshWatchNext() async throws {
+        _ = try await send(path: "/api/v1/watch-next/refresh", method: "POST")
+    }
+
+    func dismissWatchNext(embyId: String? = nil, tmdbId: Int? = nil, mediaType: String? = nil) async throws {
+        struct Body: Encodable {
+            let embyId: String?
+            let tmdbId: Int?
+            let mediaType: String?
+        }
+        let body = try JSONEncoder().encode(Body(embyId: embyId, tmdbId: tmdbId, mediaType: mediaType))
+        _ = try await send(path: "/api/v1/watch-next/dismiss", method: "POST", body: body)
+    }
+
+    /// Creates a real request; only call it from an explicit user action.
+    func requestTitle(tmdbId: Int, mediaType: String) async throws -> WatchRequestResult {
+        struct Body: Encodable {
+            let tmdbId: Int
+            let mediaType: String
+        }
+        let body = try JSONEncoder().encode(Body(tmdbId: tmdbId, mediaType: mediaType))
+        let data = try await send(path: "/api/v1/watch-next/request", method: "POST", body: body)
+        return try Self.decoder.decode(WatchRequestResult.self, from: data)
+    }
+
+    /// Raw bytes of an authenticated API path, such as a library poster.
+    func imageData(path: String) async throws -> Data {
+        try await send(path: path, method: "GET")
+    }
+
+    func status() async throws -> Status {
+        try await get("/api/v1/status")
+    }
+
+    /// The undecoded status, so the last one can be kept for the next launch.
+    func statusData() async throws -> Data {
+        try await send(path: "/api/v1/status", method: "GET")
+    }
+
+    func ai() async throws -> AIStatus {
+        try await get("/api/v1/ai")
+    }
+
+    /// The server tests the new provider before it switches, which takes up to a
+    /// minute; the server itself gives up after two. A refusal changes nothing and says why.
+    func useAI(provider: String) async throws -> AIStatus {
+        let body = try JSONEncoder().encode(["provider": provider])
+        let data = try await send(path: "/api/v1/ai/provider", method: "POST", body: body, timeout: 125)
+        return try Self.decoder.decode(AIStatus.self, from: data)
+    }
+
+    private func get<T: Decodable>(_ path: String) async throws -> T {
+        let data = try await send(path: path, method: "GET")
+        return try Self.decoder.decode(T.self, from: data)
+    }
+
+    @discardableResult
+    private func send(path: String, method: String, body: Data? = nil, timeout: TimeInterval = 30) async throws -> Data {
+        let (data, code) = try await perform(path: path, method: method, body: body, timeout: timeout)
+        guard (200..<300).contains(code) else { throw Self.error(for: code, body: data) }
+        return data
+    }
+
+    /// The server explains itself in a line of text, or in JSON; a proxy in front of
+    /// it answers with a web page, which says nothing to a person.
+    static func error(for code: Int, body: Data) -> APIError {
+        guard code != 401 else { return .unauthorized }
+        struct Reason: Decodable {
+            let error: String?
+            let detail: String?
+        }
+        var words = String(decoding: body.prefix(2_000), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let reason = try? decoder.decode(Reason.self, from: body) {
+            words = reason.error ?? reason.detail ?? ""
+        } else if words.hasPrefix("<") || words.hasPrefix("{") || words.count > 300 {
+            words = ""
+        }
+        return .server(code, words.isEmpty ? nil : (words.prefix(1).uppercased() + words.dropFirst()).asSentence)
+    }
+
+    private func perform(path: String, method: String, body: Data? = nil, timeout: TimeInterval = 30) async throws -> (Data, Int) {
+        guard !baseURL.isEmpty, !apiKey.isEmpty,
+              let url = URL(string: baseURL.trimmedTrailingSlash + path) else {
+            throw APIError.notConfigured
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue(apiKey, forHTTPHeaderField: "X-API-Key")
+        request.timeoutInterval = timeout
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+
+        do {
+            if let stand = Self.stand { return try await stand(request) }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 200)
+        } catch {
+            // Preserve cancellation: wrapping it in APIError would erase the type
+            // and make a restarted task look like a server failure.
+            if isCancellation(error) { throw CancellationError() }
+            throw APIError.transport(error.localizedDescription)
+        }
+    }
+
+    static let decoder = makeDecoder()
+
+    /// `shift` moves every date, which lets sample data stay recent.
+    static func makeDecoder(shift: TimeInterval = 0) -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            if let date = Date.iso8601WithFraction.date(from: text) ?? Date.iso8601Plain.date(from: text) {
+                return date.addingTimeInterval(shift)
+            }
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                    debugDescription: "bad date: \(text)"))
+        }
+        return decoder
+    }
+}
+
+extension String {
+    /// Server messages come with and without a full stop.
+    var asSentence: String {
+        guard let last = trimmingCharacters(in: .whitespacesAndNewlines).last else { return self }
+        let text = trimmingCharacters(in: .whitespacesAndNewlines)
+        return ".!?".contains(last) ? text : text + "."
+    }
+
+    var trimmedTrailingSlash: String {
+        hasSuffix("/") ? String(dropLast()) : self
+    }
+}
+
+extension Date {
+    // Go emits RFC3339 with a variable number of fractional digits.
+    static let iso8601WithFraction: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    static let iso8601Plain = ISO8601DateFormatter()
+}
