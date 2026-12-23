@@ -60,6 +60,9 @@ private struct AIChoiceCard: View {
     let active: AIChoice?
     let store: AIStore
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var timerWidth: CGFloat = 56
+
     private var inUse: Bool { active?.id == choice.id }
     private var testing: Bool { store.switching == choice.id && !inUse }
     private var keepsAnswering: String { active?.label ?? "The current one" }
@@ -67,14 +70,14 @@ private struct AIChoiceCard: View {
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 12) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
+                // not ViewThatFits: a long model name would move one card's button and not the next one's
+                if typeSize.isAccessibilitySize {
+                    name
+                    control
+                } else {
+                    HStack(alignment: .top, spacing: 12) {
                         name
                         Spacer(minLength: 0)
-                        control
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        name
                         control
                     }
                 }
@@ -113,7 +116,7 @@ private struct AIChoiceCard: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 56, alignment: .trailing)
+                    .frame(maxWidth: timerWidth, alignment: .trailing)
                 ProgressView()
             }
         } else if choice.available {
@@ -134,7 +137,7 @@ private struct AIChoiceCard: View {
             Text("Testing \(choice.label) first. This can take a minute; \(keepsAnswering) keeps answering until then.")
                 .font(.subheadline)
         }
-        if let refusal = store.refusals[choice.id] {
+        if !inUse, let refusal = store.refusals[choice.id] {
             Text("Not switched. \(refusal) \(keepsAnswering) is still answering.")
                 .font(.subheadline)
                 .foregroundStyle(.red)

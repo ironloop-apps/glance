@@ -50,9 +50,17 @@ final class SideloadStore {
                 let client = settings.sideloadClient
                 var job = try await client.refreshSideload(app: app.id, select: select)
                 let deadline = Date().addingTimeInterval(900)
+                var misses = 0
                 while job.isRunning, Date() < deadline {
                     try await Task.sleep(for: .seconds(2))
-                    job = try await client.sideloadJob(id: job.id)
+                    do {
+                        job = try await client.sideloadJob(id: job.id)
+                        misses = 0
+                    } catch {
+                        // the server keeps going when the phone loses signal or sleeps
+                        misses += 1
+                        if misses >= 15 { throw error }
+                    }
                 }
                 switch job.state {
                 case .done: outcomes[app.id] = Outcome(text: job.changed ? "Updated, ready to install" : "Already up to date", failed: false)
@@ -123,6 +131,7 @@ struct AppsView: View {
                 ContentUnavailableView("No apps", systemImage: "square.grid.2x2")
             }
         }
+        .readableList()
         .refreshable { await store.load() }
         .autoRefresh(every: .seconds(60)) { await store.load() }
     }
@@ -206,6 +215,7 @@ struct BuildsView: View {
             }
         }
         .overlay { if loading, builds.isEmpty { ProgressView() } }
+        .readableList()
         .navigationTitle(app.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -249,8 +259,9 @@ struct BuildsView: View {
     static func selector(from raw: String) -> String? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        if text.hasPrefix("tag:") || text.hasPrefix("run:") { return text }
+        if ["tag:", "run:", "eas:"].contains(where: text.hasPrefix) { return text }
         if text.allSatisfy(\.isNumber) { return "run:" + text }
+        if UUID(uuidString: text) != nil { return "eas:" + text.lowercased() }
         if let range = text.range(of: "/actions/runs/") {
             let digits = String(text[range.upperBound...].prefix(while: \.isNumber))
             if !digits.isEmpty { return "run:" + digits }

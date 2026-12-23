@@ -168,7 +168,7 @@ final class EveryButtonTests: XCTestCase {
         launch("setup")
         snap("setup")
         button("Open Settings").tap()
-        let address = app.textFields["https://glance.example.com"]
+        let address = app.textFields["Server address"]
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         address.tap()
         address.typeText("https://home.example.com")
@@ -225,6 +225,7 @@ final class EveryButtonTests: XCTestCase {
         confirm("Retry weekly backup")
         see("Failed with code 1", 15)
         see("offsite: connection refused")
+        see("exit status 1: the offsite copy stopped")
         snap("output-failed")
         button("Close").tap()
         see("Failed")

@@ -145,7 +145,7 @@ actor SampleServer {
         if id == "index-refresh" { return text(502, "host agent unreachable: connection refused") }
         made += 1
         let job: Object = ["id": "n\(made)", "action": id, "state": "running",
-                           "started_at": Date.iso8601Plain.string(from: Date()), "tail": ["starting \(id)"]]
+                           "started_at": Date.iso8601Plain.string(from: Date()), "tail": ["starting \(id)"] + (id == "backup-now" ? (1...40).map { "copied part \($0) of 40 to nas and offsite" } : [])]
         jobs.insert(job, at: 0)
         ends["n\(made)"] = (Date().addingTimeInterval(id == "backup-now" ? 10 : 4), id != "backup-weekly-retry")
         return json(job)
@@ -157,10 +157,11 @@ actor SampleServer {
             guard let id = jobs[i]["id"] as? String, let end = ends[id], jobs[i]["state"] as? String == "running" else { continue }
             var tail = jobs[i]["tail"] as? [String] ?? []
             if Date() < end.at {
-                tail.append("step \(tail.count) done")
+                tail.append("step \(tail.filter { $0.hasPrefix("step") }.count + 1) done")
             } else {
                 tail.append(end.ok ? "all done" : "offsite: connection refused")
                 jobs[i]["state"] = end.ok ? "succeeded" : "failed"
+                if !end.ok { jobs[i]["error"] = "exit status 1: the offsite copy stopped after 3 tries because the connection was refused, so only the nas has this week's data; run it again once offsite answers" }
                 jobs[i]["exit_code"] = end.ok ? 0 : 1
                 jobs[i]["ended_at"] = Date.iso8601Plain.string(from: end.at)
             }

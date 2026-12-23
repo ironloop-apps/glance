@@ -70,8 +70,11 @@ final class AppSettings {
         }
     }
 
-    var client: APIClient { APIClient(baseURL: baseURL, apiKey: apiKey) }
-    var sideloadClient: APIClient { APIClient(baseURL: sideloadURL, apiKey: sideloadKey) }
+    // pasted text brings spaces along
+    var client: APIClient { APIClient(baseURL: Self.trim(baseURL), apiKey: Self.trim(apiKey)) }
+    var sideloadClient: APIClient { APIClient(baseURL: Self.trim(sideloadURL), apiKey: Self.trim(sideloadKey)) }
+
+    private static func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
 #if canImport(Security)

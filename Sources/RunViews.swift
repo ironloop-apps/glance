@@ -89,6 +89,8 @@ struct RunSummary {
 struct RunBar: View {
     let store: ActionsStore
 
+    @ScaledMetric(relativeTo: .subheadline) private var timerWidth: CGFloat = 72
+
     var body: some View {
         HStack(spacing: 12) {
             if let id = store.barAction {
@@ -107,29 +109,33 @@ struct RunBar: View {
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.trailing)
-                                .frame(maxWidth: 72, alignment: .trailing)
+                                .frame(maxWidth: timerWidth, alignment: .trailing)
                         }
                     }
+                    .frame(maxHeight: .infinity)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Shows the output")
-            } else if let job = store.announced {
+            } else if let notice = store.announced {
                 Button {
-                    store.show(job.action)
+                    store.show(notice.action)
                 } label: {
                     HStack(spacing: 12) {
-                        JobSymbol(state: job.state)
-                        Text(store.label(for: job.action)).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(job.state == .failed ? "failed" : "finished").font(.subheadline).foregroundStyle(.secondary)
+                        JobSymbol(state: notice.failed ? .failed : .succeeded)
+                        Text(store.label(for: notice.action)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(notice.failed ? "failed" : "finished").font(.subheadline).foregroundStyle(.secondary)
                         Spacer(minLength: 0)
                     }
+                    .frame(maxHeight: .infinity)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Shows the output")
                 Button("Dismiss", systemImage: "xmark") { store.dismissAnnouncement() }
                     .labelStyle(.iconOnly)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
             }
@@ -165,13 +171,13 @@ struct RunSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let error = store.errors[run.id] {
-                    ContentUnavailableView("No result", systemImage: "exclamationmark.triangle", description: Text(error))
+                if let error = store.errors[run.id], store.lost != run.id {
+                    ContentUnavailableView("Couldn't run it", systemImage: "exclamationmark.triangle", description: Text(error))
                 } else if store.isRunning(run.id), (store.running[run.id] ?? nil) == nil {
                     // started, but the server has not answered yet; never show an older run here
                     ProgressView("Starting")
                 } else if let job = store.latest(run.id) {
-                    RunOutputView(job: job, title: run.title).id(job.id)
+                    RunOutputView(job: job, title: run.title, problem: store.errors[run.id]).id(job.id)
                 } else {
                     ProgressView()
                 }
@@ -198,7 +204,13 @@ struct RunOutputView: View {
 
     private let settings: AppSettings
 
-    init(job: Job, title: String, settings: AppSettings = .shared) {
+    /// What went wrong with following it, as opposed to the run itself.
+    let problem: String?
+    /// The server forgot it, so how it ended will not be known.
+    @State private var forgotten = false
+
+    init(job: Job, title: String, problem: String? = nil, settings: AppSettings = .shared) {
+        self.problem = problem
         _job = State(initialValue: job)
         self.title = title
         self.settings = settings
@@ -210,6 +222,14 @@ struct RunOutputView: View {
         VStack(alignment: .leading, spacing: 14) {
             state.padding(.horizontal, 20)
             ScrollView {
+                if let why = job.error, !why.isEmpty, job.state == .failed {
+                    Text(why)
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding([.horizontal, .top], 16)
+                }
                 Text(output.isEmpty ? (job.isRunning ? "No output yet" : "No output") : output)
                     .font(.footnote.monospaced())
                     .foregroundStyle(output.isEmpty ? .secondary : .primary)
@@ -219,6 +239,7 @@ struct RunOutputView: View {
             }
             // stay at the newest line while output arrives
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 20))
             .padding(.horizontal, 16)
         }
@@ -232,7 +253,7 @@ struct RunOutputView: View {
         }
         .whileVisible {
             await refresh()
-            while job.isRunning, !Task.isCancelled {
+            while job.isRunning, !forgotten, !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 await refresh()
             }
@@ -241,16 +262,18 @@ struct RunOutputView: View {
 
     private var state: some View {
         HStack(spacing: 12) {
-            JobSymbol(state: job.state)
+            if forgotten { Image(systemName: "questionmark.circle").foregroundStyle(.secondary) } else { JobSymbol(state: job.state) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(headline).font(.headline)
-                if job.isRunning {
+                if forgotten {
+                    Text("The server no longer knows this run.").font(.subheadline).foregroundStyle(.secondary)
+                } else if job.isRunning {
                     Text("\(Text(job.startedAt, style: .timer)) so far. You can close this, it keeps going.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    Text(RunSummary.describe(job)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(RunSummary.describe(job)).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
                 }
-                if let fetchError {
+                if let fetchError = fetchError ?? problem {
                     Text(fetchError).font(.subheadline).foregroundStyle(.orange)
                 }
             }
@@ -259,7 +282,7 @@ struct RunOutputView: View {
 
     private var headline: String {
         switch job.state {
-        case .running: return "Running"
+        case .running: return forgotten ? "Result unknown" : "Running"
         case .succeeded: return "Finished"
         case .failed:
             // zero says nothing; anything else helps to find the cause
@@ -272,6 +295,8 @@ struct RunOutputView: View {
         do {
             job = try await settings.client.job(id: job.id)
             fetchError = nil
+        } catch APIError.server(404, _) {
+            forgotten = job.isRunning
         } catch {
             // the server only keeps a short history; keep what is on screen
             if !isCancellation(error) { fetchError = "Not updated: \(error.localizedDescription)" }

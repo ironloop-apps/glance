@@ -265,6 +265,13 @@ struct HomeView: View {
 
     private func percent(_ fraction: Double) -> String { "\(Int((fraction * 100).rounded()))%" }
 
+    /// What the detail screens say when they show, or lack, old data.
+    private var age: String? {
+        guard !status.fresh, let problem = status.problem else { return nil }
+        guard let current = status.status else { return problem }
+        return "\(problem) This is how it was \(DateText.inline(current.generatedAt))."
+    }
+
     @ViewBuilder
     private func destination(_ place: HomePlace) -> some View {
         switch place {
@@ -273,11 +280,13 @@ struct HomeView: View {
         case .service(let name):
             ServiceScreen(name: name, store: services, known: status.status?.services.degraded.first { $0.name == name })
         case .backups:
-            BackupsView(backup: status.status?.backup, now: status.status?.generatedAt ?? Date(), actions: actions)
+            // old data is measured against now, or an old backup would never become overdue
+            BackupsView(backup: status.status?.backup, now: status.fresh ? status.status?.generatedAt ?? Date() : Date(),
+                        actions: actions, age: age)
         case .server:
-            ServerView(status: status.status)
+            ServerView(status: status.status, age: age)
         case .renewals:
-            RenewalsView(renewals: status.status?.renewals)
+            RenewalsView(renewals: status.status?.renewals, age: age)
         }
     }
 }
@@ -288,9 +297,13 @@ private struct ProblemRow: View {
     let services: ServicesStore
     let open: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         // two buttons side by side, so the fix never opens the screen by accident
-        HStack(spacing: 0) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             Button(action: open) {
                 InfoRow(icon: finding.level == .broken ? "xmark.circle.fill" : "exclamationmark.triangle.fill",
                         iconStyle: AnyShapeStyle(finding.level == .broken ? Color.red : Color.orange),
@@ -301,7 +314,10 @@ private struct ProblemRow: View {
             .buttonStyle(PressableStyle())
             .accessibilityLabel("\(finding.level == .broken ? "Broken" : "Warning"): \(finding.title). \(finding.detail)")
             if let name = finding.restart {
-                RestartButton(name: name, store: services).padding(.trailing, 14)
+                RestartButton(name: name, store: services)
+                    .padding(.trailing, 14)
+                    .padding(.leading, typeSize.isAccessibilitySize ? 16 : 0)
+                    .padding(.bottom, typeSize.isAccessibilitySize ? 12 : 0)
             }
         }
     }
@@ -329,7 +345,7 @@ private struct ActionTile: View {
                     .lineLimit(3)
             }
             .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 92, maxHeight: .infinity, alignment: .leading)
             .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
         }
         .buttonStyle(PressableStyle())

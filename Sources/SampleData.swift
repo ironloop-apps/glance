@@ -77,7 +77,7 @@ enum SampleData {
       "model": "small-model",
       "refreshing": false,
       "library": [
-        {"embyId":"1","title":"The Long Harbour","year":2021,"type":"Movie","poster":"","reason":"Slow-burn mystery like the two you finished this month.","overview":"A ferry pilot starts to doubt the story behind a wreck.","url":"https://example.com/1"},
+        {"embyId":"1","title":"The Long Harbour","year":2021,"type":"Movie","poster":"","reason":"Slow-burn mystery like the two you finished this month, with the same patient camera and a lead who says very little until the last half hour.","overview":"A ferry pilot starts to doubt the story behind a wreck.","url":"https://example.com/1"},
         {"embyId":"2","title":"Northern Line","year":2019,"type":"Movie","poster":"","reason":"Short and tense."},
         {"embyId":"3","title":"Paper Gardens","year":2023,"type":"Series","poster":"","reason":"Gentle, one season."},
         {"embyId":"4","title":"Second Shift","year":2017,"type":"Movie","poster":"","reason":"Night-time drama."}
@@ -95,7 +95,7 @@ enum SampleData {
       "provider": "oracle",
       "choices": [
         {"id":"oracle","label":"Oracle","available":true,"model":"small-model","detail":"","today":12,"quota":[]},
-        {"id":"gemini","label":"Gemini","available":true,"model":"fast-model","detail":"","today":3,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z"},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z"}]},
+        {"id":"gemini","label":"Gemini","available":true,"model":"fast-model-2.5-flash-lite-preview","detail":"","today":3,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z"},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z"}]},
         {"id":"claude","label":"Claude","available":true,"model":"strong-model","detail":"","today":0,"quota":[{"label":"5 hours","usedPercent":62,"resetsAt":"2026-10-03T14:40:00Z"},{"label":"Week","usedPercent":91,"resetsAt":"2026-10-08T09:00:00Z"}]}
       ]
     }
@@ -109,6 +109,7 @@ enum SampleData {
         {"name":"auth-server-1","state":"running","health":"healthy","status":"Up 6 hours (healthy)","image":"auth:1.2","project":"auth","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.7,"mem_usage":821000000,"mem_limit":16600000000},
         {"name":"photos-server","state":"running","health":"healthy","status":"Up 6 hours (healthy)","image":"photos-server:1.0","project":"photos","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.1,"mem_usage":853000000,"mem_limit":16600000000},
         {"name":"library","state":"running","health":"healthy","status":"Up 6 hours (healthy)","image":"library:latest","project":"library","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.7,"mem_usage":473000000,"mem_limit":16600000000},
+        {"name":"photos-machine-learning-worker-with-a-long-name-1","state":"running","status":"Up 6 hours","image":"registry.example.com/photos/machine-learning:release-v2.7.5-openvino","project":"photos","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.0,"mem_usage":412000000,"mem_limit":16600000000},
         {"name":"notify","state":"running","status":"Up 6 hours","image":"notify:latest","project":"notify","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.0,"mem_usage":18000000,"mem_limit":16600000000},
         {"name":"monitor","state":"running","health":"healthy","status":"Up 6 hours (healthy)","image":"monitor:1","project":"monitor","created_at":"2026-10-03T05:30:00Z","cpu_percent":0.3,"mem_usage":158000000,"mem_limit":16600000000},
         {"name":"api","state":"running","status":"Up 2 minutes","image":"api:local","project":"api","created_at":"2026-10-03T17:35:00Z","cpu_percent":0.2,"mem_usage":64000000,"mem_limit":16600000000}

@@ -11,6 +11,7 @@ final class StatusStore {
 
     private var failures = 0
     private var savedAt: Date?
+    private var lastHeard = Date()
     private let settings: AppSettings
 
     init(settings: AppSettings = .shared) {
@@ -36,17 +37,39 @@ final class StatusStore {
                 try? await Task.sleep(for: .seconds(2))
                 continue
             }
-            do {
-                for try await snapshot in EventStream(client: settings.client).statuses() {
-                    accept(snapshot.status, raw: snapshot.raw)
-                }
-            } catch {
-                if isCancellation(error) { return }
-            }
+            // the first answer without waiting for the stream to open
+            if !fresh { await load() }
+            await stream()
             if Task.isCancelled { return }
             // stream dropped: poll once, then retry the stream shortly
             await load()
             try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
+    /// The server speaks every ten seconds. A connection that died without a word
+    /// would otherwise look live for minutes, so silence ends it.
+    @MainActor
+    private func stream() async {
+        lastHeard = Date()
+        let client = settings.client
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    for try await snapshot in EventStream(client: client).statuses() {
+                        self.lastHeard = Date()
+                        self.accept(snapshot.status, raw: snapshot.raw)
+                    }
+                } catch {}
+            }
+            group.addTask { @MainActor [weak self] in
+                while !Task.isCancelled, let self, Date().timeIntervalSince(self.lastHeard) < 35 {
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
+            await group.next()
+            group.cancelAll()
         }
     }
 

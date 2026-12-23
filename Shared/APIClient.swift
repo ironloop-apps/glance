@@ -35,7 +35,8 @@ struct APIClient {
 
     func restart(service name: String) async throws {
         let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
-        _ = try await send(path: "/api/v1/services/\(encoded)/restart", method: "POST")
+        // a container may take its time to stop
+        _ = try await send(path: "/api/v1/services/\(encoded)/restart", method: "POST", timeout: 70)
     }
 
     func actions() async throws -> ActionList {
@@ -143,7 +144,8 @@ struct APIClient {
 
     /// The undecoded status, so the last one can be kept for the next launch.
     func statusData() async throws -> Data {
-        try await send(path: "/api/v1/status", method: "GET")
+        // small and cached on the server: slow means gone, and the title should say so soon
+        try await send(path: "/api/v1/status", method: "GET", timeout: 8)
     }
 
     func ai() async throws -> AIStatus {

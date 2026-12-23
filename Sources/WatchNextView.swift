@@ -31,19 +31,22 @@ final class WatchNextStore {
         self.settings = settings
     }
 
-    @MainActor
-    func load() async {
-        guard settings.isConfigured else { return }
+    /// Whether the server answered.
+    @MainActor @discardableResult
+    func load() async -> Bool {
+        guard settings.isConfigured else { return false }
         do {
             data = try await settings.client.watchNext()
             loadError = nil
             misses = 0
             stale = nil
+            return true
         } catch {
-            if isCancellation(error) { return }
+            if isCancellation(error) { return false }
             misses += 1
             // keep showing what we have; only an empty screen becomes an error
             if data == nil { loadError = error.localizedDescription } else if misses >= 2 { stale = error.localizedDescription }
+            return false
         }
     }
 
@@ -59,8 +62,8 @@ final class WatchNextStore {
                 try await settings.client.refreshWatchNext()
                 for _ in 0..<360 {
                     try await Task.sleep(for: .seconds(5))
-                    await load()
-                    if data?.refreshing == false { break }
+                    // the copy from before says "not refreshing" too
+                    if await load(), data?.refreshing == false { break }
                 }
                 if let error = data?.error { actionError = error }
             } catch {
@@ -151,6 +154,8 @@ enum PosterCache {
 struct PosterView: View {
     let poster: String
     let title: String
+    /// Writes the title on the placeholder; not where the title is already over it.
+    var named = true
 
     @State private var image: UIImage?
 
@@ -160,16 +165,26 @@ struct PosterView: View {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
-                    LinearGradient(
-                        colors: [Color(hue: hue, saturation: 0.45, brightness: 0.6),
-                                 Color(hue: hue, saturation: 0.6, brightness: 0.22)],
-                        startPoint: .top, endPoint: .bottom
-                    )
+                    placeholder
                 }
             }
             .clipped()
             .accessibilityHidden(true)
             .task(id: poster) { image = await PosterCache.image(for: poster) }
+    }
+
+    private var placeholder: some View {
+                    LinearGradient(
+                        colors: [Color(hue: hue, saturation: 0.45, brightness: 0.6),
+                                 Color(hue: hue, saturation: 0.6, brightness: 0.22)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .overlay(alignment: .topLeading) {
+                        if named {
+                            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                .minimumScaleFactor(0.7).padding(10)
+                        }
+                    }
     }
 
     // not hashValue, which changes with every launch
@@ -353,53 +368,101 @@ private struct TonightCard: View {
 
     @Environment(\.openURL) private var openURL
 
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// A tall poster card only suits an upright phone; elsewhere the poster stands beside the text.
+    private var beside: Bool { width == .regular || height == .compact }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Spacer(minLength: 170)
-            Text(item.title).font(.title.bold())
-            Text(facts(year: item.year, series: item.isSeries)).font(.subheadline).opacity(0.8)
-            Text(item.reason).font(.subheadline).padding(.top, 2)
-            HStack(spacing: 10) {
-                if let link = item.url, let url = URL(string: link) {
-                    Button { openURL(url) } label: {
-                        pill("Open", "play.fill").foregroundStyle(.black).background(.white, in: .capsule)
-                    }
-                    .accessibilityHint("Opens it in the player")
-                }
-                if let another {
-                    Button(action: another) {
-                        pill("Another", "shuffle").foregroundStyle(.white).background(.white.opacity(0.22), in: .capsule)
-                    }
-                }
-            }
-            .buttonStyle(PressableStyle())
-            .padding(.top, 12)
-        }
-        .foregroundStyle(.white)
-        .padding(18)
-        .frame(maxWidth: 560, minHeight: 380, alignment: .bottomLeading)
-        .background {
-            PosterView(poster: item.poster, title: item.title)
-            LinearGradient(stops: [.init(color: .clear, location: 0.2), .init(color: .black.opacity(0.88), location: 0.75)],
-                           startPoint: .top, endPoint: .bottom)
+        Group {
+            if beside { wide } else { tall }
         }
         .clipShape(.rect(cornerRadius: 28))
         .contentShape(.rect(cornerRadius: 28))
         .onTapGesture(perform: show)
-        .overlay(alignment: .topTrailing) {
-            Menu {
-                Button("Details", systemImage: "info.circle", action: show)
-                Button("Not interested", systemImage: "eye.slash", role: .destructive, action: dismiss)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(.black.opacity(0.4), in: .circle)
-            }
-            .accessibilityLabel("More")
-            .padding(10)
+        .overlay(alignment: .topTrailing) { more }
+    }
+
+    private var tall: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 170)
+            // the shade belongs to the text, so however long it gets it never sits on bright artwork
+            VStack(alignment: .leading, spacing: 4) { words; buttons }
+                .foregroundStyle(.white)
+                .padding(18)
+                .padding(.top, 70)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.85), location: 0.4)],
+                                           startPoint: .top, endPoint: .bottom))
         }
+        .frame(minHeight: 380)
+        .background { PosterView(poster: item.poster, title: item.title, named: false) }
+    }
+
+    private var wide: some View {
+        HStack(alignment: .top, spacing: 20) {
+            PosterView(poster: item.poster, title: item.title)
+                .frame(width: 150, height: 225)
+                .clipShape(.rect(cornerRadius: 16))
+            VStack(alignment: .leading, spacing: 4) {
+                words.padding(.trailing, 44)
+                buttons.frame(maxWidth: 360)
+            }
+            .frame(maxWidth: .infinity, minHeight: 225, alignment: .leading)
+        }
+        .padding(18)
+        .background(Color(.secondarySystemGroupedBackground))
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(item.title).font(.title.bold())
+            Text(facts(year: item.year, series: item.isSeries)).font(.subheadline).opacity(0.8)
+            Text(item.reason).font(.subheadline).padding(.top, 2)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { show() }
+    }
+
+    private var buttons: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            if let link = item.url, let url = URL(string: link) {
+                Button { openURL(url) } label: {
+                    pill("Open", "play.fill")
+                        .foregroundStyle(beside ? Color(.systemBackground) : .black)
+                        .background(beside ? Color.primary : .white, in: .capsule)
+                }
+                .accessibilityHint("Opens it in the player")
+            }
+            if let another {
+                Button(action: another) {
+                    pill("Another", "shuffle")
+                        .background(beside ? Color(.secondarySystemFill) : .white.opacity(0.22), in: .capsule)
+                }
+            }
+        }
+        .buttonStyle(PressableStyle())
+        .padding(.top, 12)
+    }
+
+    private var more: some View {
+        Menu {
+            Button("Details", systemImage: "info.circle", action: show)
+            Button("Not interested", systemImage: "eye.slash", role: .destructive, action: dismiss)
+        } label: {
+            Image(systemName: "ellipsis")
+                .fontWeight(.semibold)
+                .foregroundStyle(beside ? Color.primary : .white)
+                .frame(width: 44, height: 44)
+                .background(beside ? Color(.secondarySystemFill) : .black.opacity(0.4), in: .circle)
+        }
+        .accessibilityLabel("More")
+        .padding(10)
     }
 
     private func pill(_ title: String, _ symbol: String) -> some View {
@@ -428,7 +491,7 @@ private struct PosterCard: View {
                     .frame(width: width, height: width * 1.5)
                     .clipShape(.rect(cornerRadius: 16))
                     .padding(.bottom, 5)
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true)
                 Text(caption).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: width, alignment: .leading)
@@ -446,6 +509,8 @@ private struct PosterCard: View {
 private struct WatchDetailSheet: View {
     let detail: WatchDetail
     let store: WatchNextStore
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -468,7 +533,7 @@ private struct WatchDetailSheet: View {
                 .padding(.bottom)
             }
             // the one thing to do, where the thumb is
-            .safeAreaInset(edge: .bottom) { action.padding(.horizontal, 20).padding(.bottom, 8) }
+            .safeAreaBar(edge: .bottom) { action.padding(.horizontal, 20).padding(.bottom, 8) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -545,7 +610,9 @@ private struct WatchDetailSheet: View {
     @ViewBuilder
     private func content(poster: String, title: String, facts: String, reason: String, overview: String) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 16) {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+            layout {
                 PosterView(poster: poster, title: title)
                     .frame(width: 112, height: 168)
                     .clipShape(.rect(cornerRadius: 16))

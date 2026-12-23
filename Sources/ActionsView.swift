@@ -21,8 +21,14 @@ struct ActionsView: View {
             }
         }
         .overlay {
-            if query.isEmpty, !store.loaded, store.loadError == nil { ProgressView() }
+            if !AppSettings.shared.isConfigured {
+                ContentUnavailableView("Not connected", systemImage: "bolt",
+                                       description: Text("Add the server in Settings on Home first."))
+            } else if query.isEmpty, !store.loaded, store.loadError == nil {
+                ProgressView().controlSize(.large)
+            }
         }
+        .readableList()
         .navigationTitle("Actions")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search actions")
         .refreshable { await store.load() }
@@ -121,6 +127,7 @@ struct ActionGroupView: View {
                 Text("Swipe an action right, or touch and hold it, to put it on Home.")
             }
         }
+        .readableList()
         .navigationTitle(name)
         .refreshable { await store.load() }
     }
@@ -154,7 +161,11 @@ struct ActionRow: View {
                         .accessibilityHidden(true)
                 }
             }
+            // the whole row presses, not just its text
+            .frame(minHeight: 44)
+            .padding(.vertical, 4)
         }
+        .listRowInsets(.vertical, 0)
         .buttonStyle(.plain)
         .contextMenu { ActionMenu(action: action, store: store) }
         .swipeActions(edge: .leading) {
@@ -218,6 +229,7 @@ struct RunsView: View {
 
     var body: some View {
         List(store.recent) { RunRow(job: $0, store: store) }
+            .readableList()
             .navigationTitle("Recent runs")
             .refreshable { await store.load() }
     }

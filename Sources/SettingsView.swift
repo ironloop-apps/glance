@@ -11,7 +11,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("https://glance.example.com", text: $settings.baseURL)
+                    TextField("Server address", text: $settings.baseURL, prompt: Text("https://glance.example.com"))
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
@@ -31,12 +31,12 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    TextField("https://sideload.example.com", text: $settings.sideloadURL)
+                    TextField("App installs address", text: $settings.sideloadURL, prompt: Text("https://sideload.example.com"))
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
-                    SecureField("API key", text: $settings.sideloadKey)
+                    SecureField("App installs key", text: $settings.sideloadKey, prompt: Text("API key"))
                 } header: {
                     Text("App installs")
                 } footer: {

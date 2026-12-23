@@ -55,6 +55,11 @@ struct RootView: View {
             Task { await follow(route) }
         }
         .sheet(item: $actions.shown) { RunSheet(run: $0, store: actions) }
+        // the list of actions waits a minute between tries; the server just came back
+        .onChange(of: status.fresh) { _, fresh in
+            if fresh, !actions.loaded { Task { await actions.load() } }
+        }
+        .sensoryFeedback(.error, trigger: actions.refused)
         .sensoryFeedback(trigger: actions.finished?.id) { _, _ in
             actions.finished.map { $0.state == .failed ? .error : .success }
         }
@@ -138,7 +143,9 @@ struct RootView: View {
         // without a list the error on the Actions screen says enough
         guard actions.loaded else { return }
         if let action = actions.actions.first(where: { $0.id == id }) {
-            if let group = action.group { actionsPath = [.group(group)] }
+            if let group = action.group, actions.groups.contains(where: { $0.name == group }) { actionsPath = [.group(group)] }
+            // already going: its output is the answer
+            guard !actions.isRunning(id) else { return actions.show(id) }
             linked = action
         } else {
             unknownLink = id

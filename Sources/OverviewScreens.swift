@@ -6,9 +6,12 @@ struct BackupsView: View {
     /// The server's clock at generation, so staleness does not depend on the phone's.
     let now: Date
     let actions: ActionsStore
+    /// Set when the data is old: why, and from when.
+    let age: String?
 
     var body: some View {
         List {
+            if backup != nil, let age { StaleNote(age) }
             if let backup {
                 if let error = backup.error {
                     Section { Text(error).foregroundStyle(.orange) }
@@ -34,8 +37,22 @@ struct BackupsView: View {
                 }
             }
         }
-        .overlay { if backup == nil { ProgressView() } }
+        .readableList()
+        .overlay { if backup == nil { Missing(why: age) } }
         .navigationTitle("Backups")
+    }
+}
+
+/// Nothing to show yet, or why there is nothing.
+private struct Missing: View {
+    let why: String?
+
+    var body: some View {
+        if let why {
+            ContentUnavailableView("No answer from the server", systemImage: "wifi.slash", description: Text(why))
+        } else {
+            ProgressView().controlSize(.large)
+        }
     }
 }
 
@@ -43,9 +60,11 @@ struct BackupRow: View {
     let run: BackupRun
     let stale: Bool
 
+    @ScaledMetric(relativeTo: .body) private var symbolWidth: CGFloat = 22
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            BackupSymbol(result: run.result).frame(width: 22)
+            BackupSymbol(result: run.result).frame(width: symbolWidth)
             VStack(alignment: .leading, spacing: 1) {
                 Text(run.job.capitalized)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
@@ -72,7 +91,7 @@ struct BackupRow: View {
     }
 }
 
-private struct BackupSymbol: View {
+fileprivate struct BackupSymbol: View {
     let result: BackupResult
 
     var body: some View {
@@ -87,9 +106,11 @@ private struct BackupSymbol: View {
 
 struct ServerView: View {
     let status: Status?
+    let age: String?
 
     var body: some View {
         List {
+            if status != nil, let age { StaleNote(age) }
             if let system = status?.system {
                 if let error = system.error {
                     Section { Text(error).foregroundStyle(.orange) }
@@ -103,7 +124,7 @@ struct ServerView: View {
                 }
                 if !system.disks.isEmpty {
                     Section("Storage") {
-                        ForEach(system.disks) { disk in
+                        ForEach(system.disks.sorted { $0.mount < $1.mount }) { disk in
                             Meter(label: disk.mount.capitalized, fraction: disk.usedFraction,
                                   value: "\(ByteText.file(disk.free)) free")
                         }
@@ -126,7 +147,8 @@ struct ServerView: View {
                 }
             }
         }
-        .overlay { if status == nil { ProgressView() } }
+        .readableList()
+        .overlay { if status == nil { Missing(why: age) } }
         .navigationTitle("Server")
         .navigationSubtitle(status.map { "Up \(DateText.duration($0.system.uptimeS))" } ?? "")
     }
@@ -146,9 +168,11 @@ struct ServerView: View {
 /// Editing lives in the subscription tracker; rows open it there.
 struct RenewalsView: View {
     let renewals: Renewals?
+    let age: String?
 
     var body: some View {
         List {
+            if renewals != nil, let age { StaleNote(age) }
             if let error = renewals?.error {
                 Section { Text(error).foregroundStyle(.orange) }
             }
@@ -161,10 +185,13 @@ struct RenewalsView: View {
             }
         }
         .overlay {
-            if items.isEmpty, renewals?.error == nil {
+            if renewals == nil, let age {
+                Missing(why: age)
+            } else if items.isEmpty, renewals?.error == nil {
                 ContentUnavailableView("Nothing coming up", systemImage: "creditcard")
             }
         }
+        .readableList()
         .navigationTitle("Renewals")
     }
 

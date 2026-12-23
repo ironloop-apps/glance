@@ -27,7 +27,10 @@ final class AIStore {
     func load() async {
         guard settings.isConfigured else { return }
         do {
-            status = try await settings.client.ai()
+            let now = try await settings.client.ai()
+            status = now
+            // switched from somewhere else after all
+            refusals[now.provider] = nil
             loadError = nil
             unsupported = false
         } catch APIError.server(404, _) {

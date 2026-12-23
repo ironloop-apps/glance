@@ -78,6 +78,18 @@ final class GlanceTests: XCTestCase {
         XCTAssertFalse(store.isRunning("index-refresh"))
     }
 
+    func testAFailureIsNotPushedAsideByASuccess() async throws {
+        let store = ActionsStore()
+        await store.load()
+        store.run(try XCTUnwrap(store.actions.first { $0.id == "index-refresh" }))
+        try await wait("the failure shows") { store.announced?.failed ?? false }
+        store.run(try XCTUnwrap(store.actions.first { $0.id == "filter-resume" }))
+        try await wait("the success") { store.results["filter-resume"] != nil }
+        XCTAssertEqual(store.announced?.action, "index-refresh")
+        store.dismissAnnouncement()
+        XCTAssertNil(store.announced)
+    }
+
     func testPinsAndGroups() async throws {
         let store = ActionsStore()
         await store.load()

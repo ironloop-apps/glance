@@ -10,6 +10,13 @@ struct ActionGroup: Identifiable {
     var isApps: Bool { name.lowercased() == "apps" }
 }
 
+/// What the bar above the tabs says about a run that ended, or never began.
+struct Notice: Equatable {
+    let id = UUID()
+    let action: String
+    let failed: Bool
+}
+
 /// The output sheet: which action it follows. Runs of actions the server no
 /// longer lists still need a title.
 struct ShownRun: Identifiable {
@@ -29,13 +36,19 @@ final class ActionsStore {
     private(set) var results: [String: Job] = [:]
     /// Why an action could not be started or followed.
     private(set) var errors: [String: String] = [:]
+    /// The action whose run did start, so its output is still worth showing.
+    private(set) var lost: String?
     /// The run that just ended; drives the haptic.
     private(set) var finished: Job?
+    /// Counts runs that could not start, for the haptic.
+    private(set) var refused = 0
     /// A result the bar above the tabs still has to show.
-    private(set) var announced: Job?
+    private(set) var announced: Notice?
+    /// Failures nobody has opened or closed yet, oldest first.
+    private var unseen: [Notice] = []
     /// The output sheet, on whatever tab is open.
     var shown: ShownRun? {
-        didSet { if let shown, announced?.action == shown.id { announced = nil } }
+        didSet { if let shown { settleNotice(shown.id) } }
     }
 
     /// Actions on Home, in order. Nil until the first change: then the server's
@@ -131,6 +144,7 @@ final class ActionsStore {
             loadError = nil
         } catch {
             if isCancellation(error) { return }
+            if case APIError.server(404, _) = error { loadError = "This server has no actions."; return }
             loadError = error.localizedDescription
         }
         await loadRecent()
@@ -148,8 +162,8 @@ final class ActionsStore {
             errors[job.action] = nil
             Task { await follow(job) }
         }
-        if let job = recent.filter({ !$0.isRunning && ($0.endedAt ?? .distantPast) > seenUntil })
-            .max(by: { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) }) {
+        for job in recent.filter({ !$0.isRunning && ($0.endedAt ?? .distantPast) > seenUntil })
+            .sorted(by: { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) }) {
             announce(job)
         }
     }
@@ -163,6 +177,7 @@ final class ActionsStore {
         guard !isRunning(action.id) else { return }
         running.updateValue(nil, forKey: action.id)
         errors[action.id] = nil
+        lost = nil
         if showOutput { show(action.id) }
         Task {
             do {
@@ -171,7 +186,11 @@ final class ActionsStore {
                 await follow(job)
             } catch {
                 running.removeValue(forKey: action.id)
-                if !isCancellation(error) { errors[action.id] = error.localizedDescription }
+                if !isCancellation(error) {
+                    errors[action.id] = error.localizedDescription
+                    show(Notice(action: action.id, failed: true))
+                    refused += 1
+                }
             }
         }
     }
@@ -194,7 +213,11 @@ final class ActionsStore {
             announce(done)
         } catch {
             running.removeValue(forKey: job.action)
-            if !isCancellation(error) {
+            lost = job.action
+            results[job.action] = job
+            if case APIError.server(404, _) = error {
+                errors[job.action] = "The server no longer knows this run, so how it ended is unknown."
+            } else if !isCancellation(error) {
                 errors[job.action] = "Lost contact with the server. The run may still be going."
             }
         }
@@ -215,6 +238,7 @@ final class ActionsStore {
                 update(current)
             } catch {
                 failures += 1
+                if case APIError.server(404, _) = error { throw error }
                 if failures >= 15 || isCancellation(error) { throw error }
             }
         }
@@ -223,28 +247,40 @@ final class ActionsStore {
 
     // MARK: Results
 
-    @MainActor
     private func announce(_ job: Job) {
         let ended = job.endedAt ?? Date()
         guard ended > seenUntil else { return }
         seenUntil = ended
         // already looking at it
         guard shown?.id != job.action else { return }
-        announced = job
-        // a failure stays until it is opened or closed
-        guard job.state != .failed else { return }
-        Task {
+        show(Notice(action: job.action, failed: job.state == .failed))
+    }
+
+    /// A failure stays until it is opened or closed, and nothing pushes it aside.
+    private func show(_ notice: Notice) {
+        unseen.removeAll { $0.action == notice.action }
+        if notice.failed { unseen.append(notice) }
+        announced = unseen.first ?? notice
+        guard !notice.failed, announced == notice else { return }
+        Task { @MainActor in
             try? await Task.sleep(for: .seconds(8))
-            if announced?.id == job.id { announced = nil }
+            if announced == notice { announced = nil }
         }
     }
 
-    func dismissAnnouncement() { announced = nil }
+    private func settleNotice(_ action: String) {
+        unseen.removeAll { $0.action == action }
+        if announced?.action == action || announced == nil { announced = unseen.first }
+    }
+
+    func dismissAnnouncement() {
+        if let announced { settleNotice(announced.action) }
+    }
 
     /// Another server: nothing known about the old one applies.
     @MainActor
     func reset() {
         actions = []; recent = []; results = [:]; errors = [:]
-        loaded = false; loadError = nil; announced = nil; shown = nil
+        loaded = false; loadError = nil; announced = nil; unseen = []; shown = nil
     }
 }

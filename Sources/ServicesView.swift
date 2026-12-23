@@ -28,6 +28,8 @@ final class ServicesStore {
     func load() async {
         do {
             let list = try await settings.client.services()
+            // the server answers even when it cannot see its services
+            if let why = list.error, !why.isEmpty, list.services.isEmpty { throw APIError.transport(why.asSentence) }
             state = .loaded(list.services)
             consecutiveFailures = 0
             stale = nil
@@ -78,6 +80,7 @@ struct ServicesView: View {
     let store: ServicesStore
     let uptime: Uptime?
     @State private var query = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Group {
@@ -96,6 +99,7 @@ struct ServicesView: View {
                 list(services)
             }
         }
+        .readableList()
         .navigationTitle("Services")
         .searchable(text: $query, prompt: "Search services")
         .refreshable { await store.load() }
@@ -143,7 +147,9 @@ struct ServicesView: View {
 
     private func row(_ service: Service) -> some View {
         NavigationLink(value: HomePlace.service(service.name)) {
-            HStack(spacing: 12) {
+            let layout = typeSize.isAccessibilitySize && service.needsAttention
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
                 if service.needsAttention {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
                 }
@@ -184,6 +190,8 @@ struct RestartButton: View {
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .fixedSize()
+                .frame(minHeight: 44)
+                .contentShape(.rect)
                 .accessibilityLabel("Restart \(name)")
                 .confirmationDialog("Restart \(name)?", isPresented: $confirming, titleVisibility: .visible) {
                     Button("Restart", role: .destructive) { store.restart(name) }
@@ -251,6 +259,7 @@ struct ServiceScreen: View {
                 }
             }
         }
+        .readableList()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await store.load() }

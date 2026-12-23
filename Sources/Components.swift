@@ -39,6 +39,21 @@ struct SectionTitle: View {
     }
 }
 
+extension View {
+    /// Lists as wide as an iPad put a row's end too far from its start.
+    func readableList() -> some View { modifier(ReadableList()) }
+}
+
+private struct ReadableList: ViewModifier {
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(.horizontal, width > 760 ? (width - 720) / 2 : nil, for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
 /// Dims on touch, like a list row, without tinting its content.
 struct PressableStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
