@@ -26,16 +26,33 @@ struct SettingsView: View {
         Connection(baseURL: baseURL, apiKey: apiKey, sideloadURL: sideloadURL, sideloadKey: sideloadKey)
     }
 
+    // The name stays beside the field, so a filled-in one still says what it is.
+    private func address(_ name: String, _ text: Binding<String>, example: String) -> some View {
+        LabeledContent("Address") {
+            TextField(name, text: text, prompt: Text(example))
+                .textContentType(.URL)
+                .keyboardType(.URL)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel(name)
+        }
+    }
+
+    private func key(_ name: String, _ text: Binding<String>) -> some View {
+        LabeledContent("Key") {
+            SecureField(name, text: text, prompt: Text("API key"))
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel(name)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Server address", text: $baseURL, prompt: Text("https://glance.example.com"))
-                        .textContentType(.URL)
-                        .keyboardType(.URL)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    SecureField("API key", text: $apiKey)
+                    address("Server address", $baseURL, example: "glance.example.com")
+                    key("Server key", $apiKey)
                     Button(testing ? "Testing…" : "Test connection") {
                         Task { await test() }
                     }
@@ -45,17 +62,11 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Connection")
-                } footer: {
-                    Text("For example glance.example.com.")
                 }
 
                 Section {
-                    TextField("App installs address", text: $sideloadURL, prompt: Text("https://sideload.example.com"))
-                        .textContentType(.URL)
-                        .keyboardType(.URL)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    SecureField("App installs key", text: $sideloadKey, prompt: Text("API key"))
+                    address("App installs address", $sideloadURL, example: "sideload.example.com")
+                    key("App installs key", $sideloadKey)
                 } header: {
                     Text("App installs")
                 } footer: {

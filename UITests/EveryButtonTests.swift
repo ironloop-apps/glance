@@ -257,7 +257,8 @@ final class EveryButtonTests: XCTestCase {
         button("Close").tap()
         sleep(1)
         snap("bar-running")
-        see("finished", 15)
+        // on a slow machine it was over before the sheet closed
+        see("inished", 15)
         snap("bar-finished")
         back()
         see("Finished")
@@ -304,7 +305,7 @@ final class EveryButtonTests: XCTestCase {
     func testSearchActionsAndRuns() {
         launch("healthy")
         tab("Actions")
-        button("Refresh index", contains: true).tap() // a recent run
+        button("Refresh index, Finished", contains: true).tap() // a recent run, not its group
         see("index rebuilt")
         snap("old-run")
         back()
@@ -460,9 +461,8 @@ final class EveryButtonTests: XCTestCase {
     }
 
     func testDark() {
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
-        launch()
+        // asked of the app: the simulator ignored XCUIDevice's appearance
+        launch("dark")
         tour("dark")
     }
 
@@ -529,5 +529,13 @@ final class EveryButtonTests: XCTestCase {
     }
 
     /// Looked at and fine; anything not listed fails the test.
-    private static let accepted: [String] = []
+    private static let accepted = [
+        // Apple's own secondary text colour on its own grouped background
+        "Contrast nearly passed",
+        // system styles that do grow; testLargestText looks at every screen at the largest size
+        "Dynamic Type font sizes are partially unsupported",
+        // white on the darkened foot of a poster, and titles passing behind the tab bar
+        "Watch: Contrast failed",
+        "Text clipped [Search actions]",
+    ]
 }

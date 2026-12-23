@@ -466,6 +466,7 @@ private struct TonightCard: View {
         } label: {
             Image(systemName: "ellipsis")
                 .fontWeight(.semibold)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1) // the circle keeps its size
                 .foregroundStyle(beside ? Color.primary : .white)
                 .frame(width: 44, height: 44)
                 .background(beside ? Color(.secondarySystemFill) : .black.opacity(0.4), in: .circle)

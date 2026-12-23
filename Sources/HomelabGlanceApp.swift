@@ -10,6 +10,8 @@ struct HomelabGlanceApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { ConnectedRoot() }
+        WindowGroup {
+            ConnectedRoot().preferredColorScheme(SampleMode.isEnabled && SampleMode.has("dark") ? .dark : nil)
+        }
     }
 }

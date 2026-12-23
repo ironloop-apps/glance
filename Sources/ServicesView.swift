@@ -102,7 +102,7 @@ struct ServicesView: View {
         }
         .readableList()
         .navigationTitle("Services")
-        .searchable(text: $query, prompt: "Search services")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search services")
         .refreshable { await store.load() }
         .autoRefresh(every: .seconds(15)) { await store.load() }
     }
@@ -167,8 +167,12 @@ struct ServicesView: View {
                             Text(service.status ?? service.stateLabel).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
                 }
                 .navigationLinkIndicatorVisibility(.hidden)
+                // a plain link leaves no room for the chevron it doesn't have
+                .buttonStyle(.plain)
                 RestartButton(name: service.name, store: store)
             }
         } else {

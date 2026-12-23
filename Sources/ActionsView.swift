@@ -76,7 +76,7 @@ struct ActionsView: View {
         Label {
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
         } icon: {
             Image(systemName: symbol).foregroundStyle(.tint)
@@ -178,7 +178,7 @@ struct ActionRow: View {
             }
             // the whole row presses, not just its text
             .frame(minHeight: 44)
-            .padding(.vertical, 4)
+            .padding(.vertical, 8)
         }
         .listRowInsets(.vertical, 0)
         .buttonStyle(PressableStyle())
