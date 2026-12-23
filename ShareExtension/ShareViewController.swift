@@ -22,9 +22,24 @@ final class ShareViewController: UIViewController {
         host.didMove(toParent: self)
     }
 
+    /// The server takes 32 MB, and a file grows by a third on the way there. Share
+    /// sheets are also stopped far sooner than apps when they use much memory.
+    private static let limit = 22 << 20
+
+    private static func read(_ url: URL) -> SharedFile? {
+        let name = url.lastPathComponent
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard size <= limit else { return .tooLarge(name) }
+        return (try? Data(contentsOf: url, options: .mappedIfSafe)).map { .file(name, $0) }
+    }
+
+    private static func check(_ name: String, _ data: Data) -> SharedFile {
+        data.count <= limit ? .file(name, data) : .tooLarge(name)
+    }
+
     /// Pulls image, movie or generic file data out of a provider, naming it so
     /// the upload keeps a sensible extension.
-    private func loadFile(from provider: NSItemProvider) async -> (name: String, data: Data)? {
+    private func loadFile(from provider: NSItemProvider) async -> SharedFile? {
         // links and plain text are "data" too, and must not be fetched and sent as a file
         let isWords = (provider.hasItemConformingToTypeIdentifier(UTType.url.identifier)
             || provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier))
@@ -33,16 +48,16 @@ final class ShareViewController: UIViewController {
             guard provider.hasItemConformingToTypeIdentifier(type.identifier) else { continue }
 
             if let url = try? await provider.loadItem(forTypeIdentifier: type.identifier) as? URL, url.isFileURL,
-               let data = try? Data(contentsOf: url) {
-                return (url.lastPathComponent, data)
+               let file = Self.read(url) {
+                return file
             }
             if let image = try? await provider.loadItem(forTypeIdentifier: type.identifier) as? UIImage,
                let data = image.pngData() {
-                return ("shared-\(Int(Date().timeIntervalSince1970)).png", data)
+                return Self.check("shared-\(Int(Date().timeIntervalSince1970)).png", data)
             }
             if let data = try? await provider.loadItem(forTypeIdentifier: type.identifier) as? Data {
                 let ext = type.preferredFilenameExtension ?? "bin"
-                return ("shared-\(Int(Date().timeIntervalSince1970)).\(ext)", data)
+                return Self.check("shared-\(Int(Date().timeIntervalSince1970)).\(ext)", data)
             }
         }
         return nil
@@ -63,15 +78,11 @@ final class ShareViewController: UIViewController {
             for provider in item.attachments ?? [] {
                 // files first: an image attachment also advertises a file URL
                 if let file = await loadFile(from: provider) {
-                    payload.filename = file.name
-                    payload.data = file.data
+                    payload.add(file)
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                     if let url = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL {
                         if url.isFileURL {
-                            if let data = try? Data(contentsOf: url) {
-                                payload.filename = url.lastPathComponent
-                                payload.data = data
-                            }
+                            if let file = Self.read(url) { payload.add(file) }
                         } else {
                             payload.url = url.absoluteString
                         }
@@ -84,24 +95,5 @@ final class ShareViewController: UIViewController {
             }
         }
         return payload
-    }
-}
-
-struct CapturePayload {
-    var url = ""
-    var text = ""
-    var filename = ""
-    var data: Data?
-
-    var hasFile: Bool { data != nil }
-    var isEmpty: Bool { url.isEmpty && text.isEmpty && !hasFile }
-
-    /// Matches the `accepts` field the API reports for each target.
-    func suits(_ accepts: String) -> Bool {
-        switch accepts {
-        case "file": return hasFile
-        case "text": return !url.isEmpty || !text.isEmpty
-        default: return true
-        }
     }
 }

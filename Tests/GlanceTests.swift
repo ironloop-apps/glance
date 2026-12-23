@@ -114,4 +114,49 @@ final class GlanceTests: XCTestCase {
         XCTAssertEqual(store.status?.provider, "gemini")
         XCTAssertTrue(store.refusals.isEmpty)
     }
+
+    /// A new server gets new stores, and a run followed by the old ones stays with the old server.
+    func testARunStaysWithItsServer() async throws {
+        var asked: Set<String> = []
+        let server = SampleServer()
+        APIClient.stand = { asked.insert($0.url?.host() ?? ""); return try await server.answer($0) }
+        let settings = AppSettings.shared
+        let old = settings.connection
+        defer { settings.apply(old) }
+        let store = ActionsStore()
+        await store.load()
+        store.run(try XCTUnwrap(store.actions.first { $0.id == "filter-resume" }))
+        settings.apply(Connection(baseURL: " https://other.example.com ", apiKey: "k", sideloadURL: "", sideloadKey: ""))
+        let next = ActionsStore()
+        XCTAssertFalse(next.barVisible, "nothing about the old server")
+        try await wait("the old run ends") { !store.isRunning("filter-resume") }
+        XCTAssertNil(store.errors["filter-resume"])
+        XCTAssertEqual(asked, ["home.example.com"])
+        XCTAssertFalse(next.barVisible)
+        await next.load()
+        XCTAssertTrue(asked.contains("other.example.com"), "spaces around a pasted address do not matter")
+    }
+
+    func testStreamLines() throws {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: SampleData.object(SampleData.json)), as: UTF8.self)
+        guard case .status = StreamEvent("data: " + json) else { return XCTFail("a status") }
+        for line in [": ping", "event: status", "data: {}", ""] {
+            guard case .other = StreamEvent(line) else { return XCTFail("only a sign of life: \(line)") }
+        }
+    }
+
+    func testWhatCanBeShared() {
+        var link = CapturePayload()
+        link.url = "https://example.com"
+        XCTAssertTrue(link.suits("text") && link.suits("any"))
+        XCTAssertFalse(link.suits("file"))
+        var photo = CapturePayload()
+        photo.add(.file("a.png", Data([1])))
+        XCTAssertTrue(photo.suits("file"))
+        XCTAssertFalse(photo.suits("text"))
+        var film = CapturePayload()
+        film.add(.tooLarge("film.mov"))
+        XCTAssertTrue(film.isEmpty, "nothing to send, so nothing can be pressed")
+        XCTAssertEqual(film.tooLarge, "film.mov")
+    }
 }

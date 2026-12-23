@@ -123,6 +123,22 @@ final class EveryButtonTests: XCTestCase {
         }
     }
 
+    /// Restart in the list is its own button; pressing it must not open the service.
+    func testRestartFromTheList() {
+        launch()
+        title("2 problems")
+        app.open(URL(string: "glance://services")!)
+        title("Services")
+        snap("services-problem")
+        button("Restart scraper").tap()
+        confirm("Restart")
+        XCTAssertTrue(app.navigationBars["Services"].exists, "still the list")
+        XCTAssertTrue(app.buttons["Restart scraper"].waitForNonExistence(timeout: 15), "healthy again, so no button")
+        snap("services-restarted")
+        button("scraper", contains: true).tap()
+        title("scraper")
+    }
+
     func testRestartThatFailsSaysWhy() {
         launch("healthy")
         button("Services", contains: true).tap()
@@ -182,6 +198,40 @@ final class EveryButtonTests: XCTestCase {
         see("Resume filtering", 5)
         tab("AI")
         see("Gemini")
+    }
+
+    /// Nothing is used until Done, and another server starts with a clean app.
+    func testChangeServer() {
+        launch("healthy")
+        title("All good")
+        tab("Actions")
+        button("Backups", contains: true).tap()
+        button("Run backup now", contains: true).tap()
+        confirm("Run backup now")
+        see("step", 15)
+        button("Close").tap()
+        tab("Home")
+        button("Settings").tap()
+        let address = app.textFields["Server address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("x")
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(address.exists, "a swipe does not drop what was typed")
+        button("Cancel").tap()
+        sleep(1)
+        see("Run backup now")
+        button("Settings").tap()
+        XCTAssertFalse(((address.value as? String) ?? "").hasSuffix("x"), "Cancel keeps the old address")
+        address.tap()
+        address.typeText("x")
+        snap("settings-changed")
+        button("Done").tap()
+        title("All good")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Run backup now' AND label CONTAINS 'finished'")).firstMatch.exists)
+        snap("server-changed")
+        tab("Actions")
+        title("Actions")
     }
 
     // MARK: Actions
@@ -431,17 +481,49 @@ final class EveryButtonTests: XCTestCase {
         tour("landscape")
     }
 
+    /// The largest text on every screen that has something to press beside its text.
+    func testLargestText() {
+        launch("", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        title("2 problems")
+        snap("home-largest")
+        app.open(URL(string: "glance://services")!)
+        title("Services")
+        sleep(1)
+        snap("services-largest")
+        app.open(URL(string: "glance://apps")!)
+        title("Install apps")
+        sleep(1)
+        snap("apps-largest")
+        tab("Watch")
+        sleep(1)
+        snap("watch-largest")
+        app.swipeUp()
+        snap("watch-largest-lower")
+        app.open(URL(string: "glance://ai")!)
+        title("AI")
+        sleep(1)
+        snap("ai-largest")
+    }
+
     /// Apple's own checks: contrast, clipped text, small targets, missing labels.
     func testAccessibilityAudit() throws {
         launch()
         title("2 problems")
+        var found: [String] = []
         for name in ["Home", "Actions", "Watch", "AI"] {
             tab(name)
             sleep(1)
             try app.performAccessibilityAudit { issue in
-                print("AUDIT \(name): \(issue.compactDescription) [\(issue.element?.label.prefix(60) ?? "-")]")
+                let label = issue.element?.label ?? "-"
+                let line = "\(name): \(issue.compactDescription) [\(label.prefix(60))]"
+                print("AUDIT \(line)")
+                if !Self.accepted.contains(where: { line.contains($0) }) { found.append(line) }
                 return true
             }
         }
+        XCTAssertEqual(found, [])
     }
+
+    /// Looked at and fine; anything not listed fails the test.
+    private static let accepted: [String] = []
 }

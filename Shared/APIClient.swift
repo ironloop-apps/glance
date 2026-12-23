@@ -44,7 +44,8 @@ struct APIClient {
     }
 
     func run(action id: String) async throws -> Job {
-        let data = try await send(path: "/api/v1/actions/\(id)", method: "POST")
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let data = try await send(path: "/api/v1/actions/\(encoded)", method: "POST")
         return try Self.decoder.decode(Job.self, from: data)
     }
 
@@ -75,8 +76,12 @@ struct APIClient {
             body["filename"] = filename.isEmpty ? "upload.bin" : filename
             body["data"] = data.base64EncodedString()
         }
-        let data = try await send(path: "/api/v1/capture/\(target)", method: "POST",
-                                  body: try JSONEncoder().encode(body))
+        let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        let encoder = JSONEncoder()
+        // base64 is full of slashes, and each would take two bytes
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let data = try await send(path: "/api/v1/capture/\(encoded)", method: "POST",
+                                  body: try encoder.encode(body))
         return try Self.decoder.decode(CaptureResult.self, from: data)
     }
 

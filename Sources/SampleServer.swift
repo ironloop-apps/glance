@@ -95,6 +95,8 @@ actor SampleServer {
             return (Data(), 204)
         case ("POST", "/api/v1/watch-next/request"):
             try await pause(1)
+            // somebody else asked for this one already
+            if "\(body["tmdbId"] ?? "")" == "11" { return text(409, "already requested") }
             return "\(body["tmdbId"] ?? "")" == "12" ? text(502, "request failed") : json(["status": "requested"])
         case ("GET", "/api/apps"): return json(SampleData.list(SampleData.appsJSON))
         case ("GET", _) where path.hasSuffix("/builds"): return json(SampleData.list(SampleData.buildsJSON))

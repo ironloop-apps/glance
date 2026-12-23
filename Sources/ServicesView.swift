@@ -18,16 +18,17 @@ final class ServicesStore {
     // first connection; only a second one is worth showing.
     private var consecutiveFailures = 0
 
-    private let settings: AppSettings
+    private let server: Connection
 
-    init(settings: AppSettings = .shared) {
-        self.settings = settings
+    init(server: Connection = AppSettings.shared.connection) {
+        self.server = server
     }
 
     @MainActor
     func load() async {
+        guard server.isConfigured else { return }
         do {
-            let list = try await settings.client.services()
+            let list = try await server.client.services()
             // the server answers even when it cannot see its services
             if let why = list.error, !why.isEmpty, list.services.isEmpty { throw APIError.transport(why.asSentence) }
             state = .loaded(list.services)
@@ -59,7 +60,7 @@ final class ServicesStore {
         restarting.insert(name)
         Task {
             do {
-                try await settings.client.restart(service: name)
+                try await server.client.restart(service: name)
             } catch APIError.transport {
                 // restarting what carries the connection drops the answer, not the restart
                 lastError = "The connection dropped before the server answered. \(name) may have restarted; its state here will tell."
@@ -70,9 +71,6 @@ final class ServicesStore {
             restarting.remove(name)
         }
     }
-
-    @MainActor
-    func reset() { state = .loading; stale = nil; consecutiveFailures = 0; lastError = nil }
 }
 
 /// Trouble first, with the fix on the row. Healthy services only show what they use.
@@ -93,7 +91,7 @@ struct ServicesView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Retry") { Task { await store.load() } }
+                    RetryButton { await store.load() }
                 }
             case .loaded(let services):
                 list(services)
@@ -141,33 +139,45 @@ struct ServicesView: View {
             }
         }
         .overlay {
-            if shown.isEmpty, down.isEmpty, !query.isEmpty { ContentUnavailableView.search(text: query) }
+            if shown.isEmpty, down.isEmpty {
+                if query.isEmpty {
+                    ContentUnavailableView("No services", systemImage: "shippingbox", description: Text("The server lists none."))
+                } else {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
         }
     }
 
+    /// Restart stands beside the link, not in it, so pressing it never opens the service.
+    @ViewBuilder
     private func row(_ service: Service) -> some View {
-        NavigationLink(value: HomePlace.service(service.name)) {
-            let layout = typeSize.isAccessibilitySize && service.needsAttention
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
+        if service.needsAttention {
             layout {
-                if service.needsAttention {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(service.name)
-                    if service.needsAttention {
-                        Text(service.status ?? service.stateLabel).font(.subheadline).foregroundStyle(.secondary)
+                NavigationLink(value: HomePlace.service(service.name)) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(service.name)
+                            Text(service.status ?? service.stateLabel).font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
                 }
-                Spacer(minLength: 0)
-                if service.needsAttention {
-                    RestartButton(name: service.name, store: store)
-                } else if store.restarting.contains(service.name) {
-                    ProgressView()
-                } else if service.hasStats {
-                    Text(ByteText.memory(service.memUsage ?? 0))
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                RestartButton(name: service.name, store: store)
+            }
+        } else {
+            NavigationLink(value: HomePlace.service(service.name)) {
+                layout {
+                    Text(service.name).frame(maxWidth: .infinity, alignment: .leading)
+                    if store.restarting.contains(service.name) {
+                        ProgressView()
+                    } else if service.hasStats {
+                        Text(ByteText.memory(service.memUsage ?? 0))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -231,10 +241,16 @@ struct ServiceScreen: View {
                     }
                 }
                 Section {
-                    HStack {
-                        Text("Restart this service")
-                        Spacer()
-                        RestartButton(name: name, store: store)
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Text("Restart this service").fixedSize()
+                            Spacer()
+                            RestartButton(name: name, store: store)
+                        }
+                        VStack(alignment: .leading) {
+                            Text("Restart this service")
+                            RestartButton(name: name, store: store)
+                        }
                     }
                 }
                 Section {
@@ -255,7 +271,14 @@ struct ServiceScreen: View {
                 switch store.state {
                 case .loading: ProgressView()
                 case .loaded: ContentUnavailableView("\(name) is gone", systemImage: "shippingbox", description: Text("The server no longer has a service with this name."))
-                case .failed(let message): ContentUnavailableView("Can't load it", systemImage: "exclamationmark.triangle", description: Text(message))
+                case .failed(let message):
+                    ContentUnavailableView {
+                        Label("Can't load it", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        RetryButton { await store.load() }
+                    }
                 }
             }
         }

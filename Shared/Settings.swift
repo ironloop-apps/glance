@@ -70,11 +70,41 @@ final class AppSettings {
         }
     }
 
-    // pasted text brings spaces along
-    var client: APIClient { APIClient(baseURL: Self.trim(baseURL), apiKey: Self.trim(apiKey)) }
-    var sideloadClient: APIClient { APIClient(baseURL: Self.trim(sideloadURL), apiKey: Self.trim(sideloadKey)) }
+    var connection: Connection {
+        Connection(baseURL: baseURL, apiKey: apiKey, sideloadURL: sideloadURL, sideloadKey: sideloadKey)
+    }
+    var client: APIClient { connection.client }
 
-    private static func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Keeps only what changed, so an untouched key is not rewritten.
+    func apply(_ new: Connection) {
+        if baseURL != new.baseURL { baseURL = new.baseURL }
+        if apiKey != new.apiKey { apiKey = new.apiKey }
+        if sideloadURL != new.sideloadURL { sideloadURL = new.sideloadURL }
+        if sideloadKey != new.sideloadKey { sideloadKey = new.sideloadKey }
+    }
+}
+
+/// One server, as it was when a screen started with it. Whatever is still under way
+/// when the server is changed keeps talking to the one it began with.
+struct Connection: Equatable {
+    var baseURL = ""
+    var apiKey = ""
+    var sideloadURL = ""
+    var sideloadKey = ""
+
+    // pasted text brings spaces along
+    init(baseURL: String, apiKey: String, sideloadURL: String, sideloadKey: String) {
+        func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        self.baseURL = trim(baseURL)
+        self.apiKey = trim(apiKey)
+        self.sideloadURL = trim(sideloadURL)
+        self.sideloadKey = trim(sideloadKey)
+    }
+
+    var isConfigured: Bool { !baseURL.isEmpty && !apiKey.isEmpty }
+    var isSideloadConfigured: Bool { !sideloadURL.isEmpty && !sideloadKey.isEmpty }
+    var client: APIClient { APIClient(baseURL: baseURL, apiKey: apiKey) }
+    var sideloadClient: APIClient { APIClient(baseURL: sideloadURL, apiKey: sideloadKey) }
 }
 
 #if canImport(Security)
@@ -90,8 +120,12 @@ enum Keychain {
             kSecAttrAccount as String: account,
         ]
         query[kSecAttrAccessGroup as String] = accessGroup
-        SecItemDelete(query as CFDictionary)
-        guard !value.isEmpty, let data = value.data(using: .utf8) else { return }
+        guard !value.isEmpty, let data = value.data(using: .utf8) else {
+            SecItemDelete(query as CFDictionary)
+            return
+        }
+        // changed in place, so a failure never leaves the phone without a key
+        guard SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound else { return }
 
         var add = query
         add[kSecValueData as String] = data

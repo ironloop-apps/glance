@@ -27,7 +27,9 @@ struct ShareView: View {
                         LabeledContent(payload.filename, value: fileSize)
                             .font(.caption)
                     }
-                    if payload.isEmpty, loading {
+                    if let name = payload.tooLarge {
+                        Text("\(name) is over 22 MB, too big to send from here.").foregroundStyle(.orange)
+                    } else if payload.isEmpty, loading {
                         ProgressView()
                     } else if payload.isEmpty {
                         Text("Nothing to share").foregroundStyle(.secondary)
@@ -121,7 +123,7 @@ struct ShareView: View {
                     filename: payload.filename,
                     data: payload.data
                 )
-                if let link = result.link, target.accepts == "file" {
+                if result.ok, let link = result.link, target.accepts == "file" {
                     UIPasteboard.general.string = link
                 }
                 if result.ok {

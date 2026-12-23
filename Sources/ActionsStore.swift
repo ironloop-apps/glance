@@ -64,10 +64,10 @@ final class ActionsStore {
 
     private static let pinnedKey = "pinnedActions"
     private static let seenKey = "runsSeenUntil"
-    private let settings: AppSettings
+    private let server: Connection
 
-    init(settings: AppSettings = .shared) {
-        self.settings = settings
+    init(server: Connection = AppSettings.shared.connection) {
+        self.server = server
         pinnedIDs = UserDefaults.standard.stringArray(forKey: Self.pinnedKey)
         let seen = UserDefaults.standard.object(forKey: Self.seenKey) as? Date
         seenUntil = seen ?? Date()
@@ -137,9 +137,9 @@ final class ActionsStore {
 
     @MainActor
     func load() async {
-        guard settings.isConfigured else { return }
+        guard server.isConfigured else { return }
         do {
-            actions = try await settings.client.actions().actions
+            actions = try await server.client.actions().actions
             loaded = true
             loadError = nil
         } catch {
@@ -153,7 +153,7 @@ final class ActionsStore {
     @MainActor
     private func loadRecent() async {
         // older servers have no such endpoint; the list is optional
-        guard let list = try? await settings.client.recentJobs() else { return }
+        guard let list = try? await server.client.recentJobs() else { return }
         recent = list.jobs
         // runs started before this launch, or from somewhere else
         for job in recent where job.isRunning && !isRunning(job.action) {
@@ -181,7 +181,7 @@ final class ActionsStore {
         if showOutput { show(action.id) }
         Task {
             do {
-                let job = try await settings.client.run(action: action.id)
+                let job = try await server.client.run(action: action.id)
                 running.updateValue(job, forKey: action.id)
                 await follow(job)
             } catch {
@@ -233,7 +233,7 @@ final class ActionsStore {
         while current.isRunning {
             try await Task.sleep(for: .seconds(2))
             do {
-                current = try await settings.client.job(id: job.id)
+                current = try await server.client.job(id: job.id)
                 failures = 0
                 update(current)
             } catch {
@@ -275,12 +275,5 @@ final class ActionsStore {
 
     func dismissAnnouncement() {
         if let announced { settleNotice(announced.action) }
-    }
-
-    /// Another server: nothing known about the old one applies.
-    @MainActor
-    func reset() {
-        actions = []; recent = []; results = [:]; errors = [:]
-        loaded = false; loadError = nil; announced = nil; unseen = []; shown = nil
     }
 }

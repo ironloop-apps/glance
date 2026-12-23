@@ -14,20 +14,17 @@ final class SideloadStore {
         let failed: Bool
     }
 
-    private let settings: AppSettings
+    private let server: Connection
 
-    init(settings: AppSettings = .shared) {
-        self.settings = settings
+    init(server: Connection = AppSettings.shared.connection) {
+        self.server = server
     }
 
     @MainActor
-    func reset() { apps = []; loaded = false; loadError = nil; outcomes = [:] }
-
-    @MainActor
     func load() async {
-        guard settings.isSideloadConfigured else { return }
+        guard server.isSideloadConfigured else { return }
         do {
-            apps = try await settings.sideloadClient.sideloadApps()
+            apps = try await server.sideloadClient.sideloadApps()
             loadError = nil
             loaded = true
         } catch is CancellationError {
@@ -47,7 +44,7 @@ final class SideloadStore {
         Task {
             defer { updating.remove(app.id) }
             do {
-                let client = settings.sideloadClient
+                let client = server.sideloadClient
                 var job = try await client.refreshSideload(app: app.id, select: select)
                 let deadline = Date().addingTimeInterval(900)
                 var misses = 0
@@ -83,6 +80,8 @@ struct BuildsScreen: View {
     var body: some View {
         if let app = store.apps.first(where: { $0.id == id }) {
             BuildsView(app: app, store: store)
+        } else if !store.loaded, store.loadError == nil {
+            ProgressView().controlSize(.large).task { await store.load() }
         } else {
             ContentUnavailableView("No such app", systemImage: "square.grid.2x2")
         }
@@ -93,6 +92,7 @@ struct AppsView: View {
     /// Outlives this screen, so an update is still shown after leaving and coming back.
     let store: SideloadStore
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Group {
@@ -111,11 +111,7 @@ struct AppsView: View {
 
     private var list: some View {
         List {
-            if let loadError = store.loadError {
-                Section {
-                    Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                }
-            }
+            if let loadError = store.loadError { LoadFailure(loadError) { await store.load() } }
             ForEach(store.apps) { app in
                 Section {
                     row(app)
@@ -153,7 +149,9 @@ struct AppsView: View {
                     Text("Fetching and signing").font(.subheadline).foregroundStyle(.secondary)
                 }
             } else {
-                HStack(spacing: 10) {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                layout {
                     if let link = app.installUrl, let url = URL(string: link) {
                         Button("Install") { openURL(url) }.buttonStyle(.borderedProminent)
                     }
@@ -187,11 +185,7 @@ struct BuildsView: View {
 
     var body: some View {
         List {
-            if let loadError {
-                Section {
-                    Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                }
-            }
+            if let loadError { LoadFailure(loadError) { await load() } }
             Section {
                 TextField("Tag, run ID or run URL", text: $manual)
                     .autocorrectionDisabled()
@@ -233,15 +227,15 @@ struct BuildsView: View {
                         store.update(app, select: build.selector)
                         dismiss()
                     } label: {
-                        HStack {
+                        VStack(alignment: .leading, spacing: 1) {
                             Text(build.label).foregroundStyle(.primary)
-                            Spacer()
                             if build.hasDate {
                                 Text(build.date, format: .relative(presentation: .named))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -278,10 +272,11 @@ struct BuildsView: View {
         loading = true
         defer { loading = false }
         do {
-            let fetched = try await AppSettings.shared.sideloadClient.sideloadBuilds(app: app.id, page: next)
-            let known = Set(builds.map(\.id))
+            let fetched = try await AppSettings.shared.connection.sideloadClient.sideloadBuilds(app: app.id, page: next)
+            // the first page again is a refresh: what is new belongs at the top
+            let known = next == 1 ? [] : Set(builds.map(\.id))
             let fresh = fetched.filter { !known.contains($0.id) }
-            builds += fresh
+            builds = next == 1 ? fresh : builds + fresh
             page = next
             hasMore = next == 1 ? !builds.isEmpty : !fresh.isEmpty
             loadError = nil

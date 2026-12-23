@@ -1,16 +1,10 @@
 import Foundation
 
-/// Reads the server's SSE stream and yields each snapshot.
+/// Reads the server's SSE stream.
 struct EventStream {
-    struct Snapshot {
-        let status: Status
-        /// As received, so it can be saved for the next launch.
-        let raw: Data
-    }
-
     let client: APIClient
 
-    func statuses() -> AsyncThrowingStream<Snapshot, Error> {
+    func events() -> AsyncThrowingStream<StreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -31,11 +25,7 @@ struct EventStream {
                     }
 
                     for try await line in bytes.lines {
-                        guard let payload = line.dropPrefixIfPresent("data: ") else { continue }
-                        if let data = payload.data(using: .utf8),
-                           let status = try? APIClient.decoder.decode(Status.self, from: data) {
-                            continuation.yield(Snapshot(status: status, raw: data))
-                        }
+                        continuation.yield(StreamEvent(line))
                     }
                     continuation.finish()
                 } catch {
@@ -44,11 +34,5 @@ struct EventStream {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
-    }
-}
-
-private extension String {
-    func dropPrefixIfPresent(_ prefix: String) -> String? {
-        hasPrefix(prefix) ? String(dropFirst(prefix.count)) : nil
     }
 }

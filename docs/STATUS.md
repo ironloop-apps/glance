@@ -15,8 +15,7 @@ Four tabs; the reasons are in [redesign.md](redesign.md).
   Uses `GET /api/v1/ai` and `POST /api/v1/ai/provider`.
 - **Settings**: from the gear on Home.
 
-A running action, or the result it just had, is in the bar above the tabs on every tab
-(iOS 26.1 and later). Links `glance://action/<id>` only ask; they never run anything.
+A running action, or the result it just had, is in the bar above the tabs on every tab. Links `glance://action/<id>` only ask; they never run anything.
 
 ## Share extension
 

@@ -17,6 +17,9 @@ struct AIView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 4)
                         }
+                        if status.choices.isEmpty {
+                            ContentUnavailableView("No AI set up", systemImage: "sparkles", description: Text("The server lists none."))
+                        }
                         ForEach(status.choices) { choice in
                             AIChoiceCard(choice: choice, active: status.active, store: store)
                         }
@@ -35,7 +38,7 @@ struct AIView: View {
                 } description: {
                     Text(error)
                 } actions: {
-                    Button("Retry") { Task { await store.load() } }
+                    RetryButton { await store.load() }
                 }
             } else if !AppSettings.shared.isConfigured {
                 ContentUnavailableView("Not connected", systemImage: "sparkles",
@@ -131,6 +134,11 @@ private struct AIChoiceCard: View {
         }
     }
 
+    private var noQuota: String {
+        if let detail = choice.detail, !detail.isEmpty { return detail }
+        return choice.id == "oracle" ? "Own server. Free, no limit, weaker answers." : "Quota not reported."
+    }
+
     @ViewBuilder
     private var messages: some View {
         if testing {
@@ -147,7 +155,7 @@ private struct AIChoiceCard: View {
                 Text(detail).font(.subheadline).foregroundStyle(inUse ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             }
         } else if choice.quotas.isEmpty {
-            Text(choice.id == "oracle" ? "Own server. Free, no limit, weaker answers." : "Quota not reported.")
+            Text(noQuota)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }

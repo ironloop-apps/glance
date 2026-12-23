@@ -25,18 +25,18 @@ final class WatchNextStore {
 
     func closeDetail() { detail = nil }
 
-    private let settings: AppSettings
+    private let server: Connection
 
-    init(settings: AppSettings = .shared) {
-        self.settings = settings
+    init(server: Connection = AppSettings.shared.connection) {
+        self.server = server
     }
 
     /// Whether the server answered.
     @MainActor @discardableResult
     func load() async -> Bool {
-        guard settings.isConfigured else { return false }
+        guard server.isConfigured else { return false }
         do {
-            data = try await settings.client.watchNext()
+            data = try await server.client.watchNext()
             loadError = nil
             misses = 0
             stale = nil
@@ -58,14 +58,21 @@ final class WatchNextStore {
         regenerating = true
         Task {
             defer { regenerating = false }
+            let before = data?.generatedAt
             do {
-                try await settings.client.refreshWatchNext()
-                for _ in 0..<360 {
+                try await server.client.refreshWatchNext()
+                var seen = false
+                for turn in 0..<360 {
                     try await Task.sleep(for: .seconds(5))
-                    // the copy from before says "not refreshing" too
-                    if await load(), data?.refreshing == false { break }
+                    guard await load() else { continue }
+                    // the list from before says "not refreshing" too, until the server gets going
+                    if data?.refreshing ?? false { seen = true; continue }
+                    if seen || data?.generatedAt != before || turn >= 5 {
+                        if let error = data?.error { actionError = error }
+                        return
+                    }
                 }
-                if let error = data?.error { actionError = error }
+                actionError = "No new picks after 30 minutes. The server may still be working on them."
             } catch {
                 if !isCancellation(error) { actionError = error.localizedDescription }
             }
@@ -80,9 +87,9 @@ final class WatchNextStore {
         Task {
             defer { requesting.remove(item.id) }
             do {
-                _ = try await settings.client.requestTitle(tmdbId: item.tmdbId, mediaType: item.mediaType)
+                _ = try await server.client.requestTitle(tmdbId: item.tmdbId, mediaType: item.mediaType)
                 requested.insert(item.id)
-            } catch APIError.server(409) {
+            } catch APIError.server(409, _) {
                 // asked for earlier, which is what was wanted
                 requested.insert(item.id)
             } catch {
@@ -108,18 +115,13 @@ final class WatchNextStore {
         hidden.insert(id)
         Task {
             do {
-                try await tell(settings.client)
+                try await tell(server.client)
             } catch {
                 hidden.remove(id)
                 if !isCancellation(error) { actionError = "\(title) is back in the list. \(error.localizedDescription)" }
             }
             await load()
         }
-    }
-
-    @MainActor
-    func reset() {
-        data = nil; loadError = nil; stale = nil; hidden = []; requested = []; requestErrors = [:]; detail = nil
     }
 }
 
@@ -128,6 +130,9 @@ final class WatchNextStore {
 @MainActor
 enum PosterCache {
     private static let cache = NSCache<NSString, UIImage>()
+
+    /// Library posters are named by path, which means another picture on another server.
+    static func clear() { cache.removeAllObjects() }
 
     static func image(for poster: String) async -> UIImage? {
         if let hit = cache.object(forKey: poster as NSString) { return hit }
@@ -231,7 +236,7 @@ struct WatchNextView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Retry") { Task { await store.load() } }
+                    RetryButton { await store.load() }
                 }
             } else {
                 ProgressView().controlSize(.large)
@@ -246,6 +251,7 @@ struct WatchNextView: View {
                     ProgressView()
                 } else {
                     Button("Make new picks", systemImage: "arrow.clockwise") { store.regenerate() }
+                        .disabled(store.data == nil)
                 }
             }
         }
@@ -382,6 +388,7 @@ private struct TonightCard: View {
         .clipShape(.rect(cornerRadius: 28))
         .contentShape(.rect(cornerRadius: 28))
         .onTapGesture(perform: show)
+        .hoverEffect()
         .overlay(alignment: .topTrailing) { more }
     }
 
@@ -402,7 +409,9 @@ private struct TonightCard: View {
     }
 
     private var wide: some View {
-        HStack(alignment: .top, spacing: 20) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+        return layout {
             PosterView(poster: item.poster, title: item.title)
                 .frame(width: 150, height: 225)
                 .clipShape(.rect(cornerRadius: 16))
@@ -482,7 +491,10 @@ private struct PosterCard: View {
     let show: () -> Void
     let dismiss: () -> Void
 
-    @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 112
+    @ScaledMetric(relativeTo: .subheadline) private var scaled: CGFloat = 112
+    @Environment(\.dynamicTypeSize) private var typeSize
+    // past this a poster is as tall as the screen
+    private var width: CGFloat { min(scaled, 180) }
 
     var body: some View {
         Button(action: show) {
@@ -491,7 +503,7 @@ private struct PosterCard: View {
                     .frame(width: width, height: width * 1.5)
                     .clipShape(.rect(cornerRadius: 16))
                     .padding(.bottom, 5)
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true)
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2, reservesSpace: true)
                 Text(caption).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: width, alignment: .leading)

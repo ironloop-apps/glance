@@ -12,10 +12,10 @@ final class StatusStore {
     private var failures = 0
     private var savedAt: Date?
     private var lastHeard = Date()
-    private let settings: AppSettings
+    private let server: Connection
 
-    init(settings: AppSettings = .shared) {
-        self.settings = settings
+    init(server: Connection = AppSettings.shared.connection) {
+        self.server = server
         if !SampleMode.isEnabled { status = Self.saved() }
     }
 
@@ -33,7 +33,7 @@ final class StatusStore {
         // back from the background: what is on screen may be hours old
         if let shown = status, Date().timeIntervalSince(shown.generatedAt) > 120 { fresh = false }
         while !Task.isCancelled {
-            guard settings.isConfigured else {
+            guard server.isConfigured else {
                 try? await Task.sleep(for: .seconds(2))
                 continue
             }
@@ -47,19 +47,19 @@ final class StatusStore {
         }
     }
 
-    /// The server speaks every ten seconds. A connection that died without a word
+    /// The server says something every 20 seconds, if only a ping. A connection that died without a word
     /// would otherwise look live for minutes, so silence ends it.
     @MainActor
     private func stream() async {
         lastHeard = Date()
-        let client = settings.client
+        let client = server.client
         await withTaskGroup(of: Void.self) { group in
             group.addTask { @MainActor [weak self] in
                 guard let self else { return }
                 do {
-                    for try await snapshot in EventStream(client: client).statuses() {
+                    for try await event in EventStream(client: client).events() {
                         self.lastHeard = Date()
-                        self.accept(snapshot.status, raw: snapshot.raw)
+                        if case .status(let status, let raw) = event { self.accept(status, raw: raw) }
                     }
                 } catch {}
             }
@@ -75,9 +75,11 @@ final class StatusStore {
 
     @MainActor
     func load() async {
-        guard settings.isConfigured else { return }
+        guard server.isConfigured else { return }
         do {
-            let data = try await settings.client.statusData()
+            let data = try await server.client.statusData()
+            // the server was changed meanwhile: its answer must not be saved
+            guard !Task.isCancelled else { return }
             accept(try APIClient.decoder.decode(Status.self, from: data), raw: data)
         } catch {
             if isCancellation(error) { return }
@@ -102,12 +104,8 @@ final class StatusStore {
         }
     }
 
-    /// Another server: what is on screen describes the old one.
-    @MainActor
-    func reset() {
-        status = nil; fresh = false; problem = nil; failures = 0; savedAt = nil
-        try? FileManager.default.removeItem(at: Self.file)
-    }
+    /// Another server: the status saved for the next launch describes the old one.
+    static func forget() { try? FileManager.default.removeItem(at: file) }
 
     // The last status, so a launch without a connection still shows something.
     private static var file: URL { .cachesDirectory.appending(path: "last-status.json") }

@@ -61,6 +61,44 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
+/// Shows that it is trying, since the message above it only changes with the answer.
+struct RetryButton: View {
+    let action: () async -> Void
+    @State private var busy = false
+
+    var body: some View {
+        Button {
+            busy = true
+            Task {
+                await action()
+                busy = false
+            }
+        } label: {
+            // the same width either way
+            Text("Retry").opacity(busy ? 0 : 1).overlay { if busy { ProgressView() } }
+        }
+        .disabled(busy)
+    }
+}
+
+/// The top of a list that could not be loaded.
+struct LoadFailure: View {
+    let message: String
+    let retry: () async -> Void
+
+    init(_ message: String, retry: @escaping () async -> Void) {
+        self.message = message
+        self.retry = retry
+    }
+
+    var body: some View {
+        Section {
+            Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            RetryButton(action: retry)
+        }
+    }
+}
+
 /// Icon, title, detail and something on the trailing edge.
 struct InfoRow<Trailing: View>: View {
     let icon: String
@@ -77,7 +115,7 @@ struct InfoRow<Trailing: View>: View {
             Image(systemName: icon)
                 .font(.title3)
                 .foregroundStyle(iconStyle)
-                .frame(width: iconWidth)
+                .frame(width: min(iconWidth, 44))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)

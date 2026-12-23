@@ -1,26 +1,44 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @Bindable var settings: AppSettings
+    let settings: AppSettings
     @Environment(\.dismiss) private var dismiss
+
+    // Typed here and applied by Done, so half an address never gets the key.
+    @State private var baseURL: String
+    @State private var apiKey: String
+    @State private var sideloadURL: String
+    @State private var sideloadKey: String
 
     @State private var testResult: String?
     @State private var testing = false
+
+    init(settings: AppSettings) {
+        self.settings = settings
+        _baseURL = State(initialValue: settings.baseURL)
+        _apiKey = State(initialValue: settings.apiKey)
+        _sideloadURL = State(initialValue: settings.sideloadURL)
+        _sideloadKey = State(initialValue: settings.sideloadKey)
+    }
+
+    private var draft: Connection {
+        Connection(baseURL: baseURL, apiKey: apiKey, sideloadURL: sideloadURL, sideloadKey: sideloadKey)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Server address", text: $settings.baseURL, prompt: Text("https://glance.example.com"))
+                    TextField("Server address", text: $baseURL, prompt: Text("https://glance.example.com"))
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
-                    SecureField("API key", text: $settings.apiKey)
+                    SecureField("API key", text: $apiKey)
                     Button(testing ? "Testing…" : "Test connection") {
                         Task { await test() }
                     }
-                    .disabled(testing || !settings.isConfigured)
+                    .disabled(testing || !draft.isConfigured)
                     if let testResult {
                         Text(testResult).font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -31,12 +49,12 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    TextField("App installs address", text: $settings.sideloadURL, prompt: Text("https://sideload.example.com"))
+                    TextField("App installs address", text: $sideloadURL, prompt: Text("https://sideload.example.com"))
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
-                    SecureField("App installs key", text: $settings.sideloadKey, prompt: Text("API key"))
+                    SecureField("App installs key", text: $sideloadKey, prompt: Text("API key"))
                 } header: {
                     Text("App installs")
                 } footer: {
@@ -47,12 +65,20 @@ struct SettingsView: View {
                     LabeledContent("Version", value: AppVersion.display)
                 }
             }
-            .onChange(of: settings.baseURL) { testResult = nil }
-            .onChange(of: settings.apiKey) { testResult = nil }
+            .onChange(of: baseURL) { testResult = nil }
+            .onChange(of: apiKey) { testResult = nil }
+            // a swipe would drop what was typed without a word
+            .interactiveDismissDisabled(draft != settings.connection)
             .navigationTitle("Settings")
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") {
+                        settings.apply(draft)
+                        dismiss()
+                    }
                 }
             }
         }
@@ -62,7 +88,7 @@ struct SettingsView: View {
         testing = true
         defer { testing = false }
         do {
-            let status = try await settings.client.status()
+            let status = try await draft.client.status()
             testResult = "Connected. \(status.services.running) of \(status.services.total) services running."
         } catch {
             testResult = error.localizedDescription

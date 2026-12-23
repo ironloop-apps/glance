@@ -109,7 +109,7 @@ struct RunBar: View {
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.trailing)
-                                .frame(maxWidth: timerWidth, alignment: .trailing)
+                                .frame(maxWidth: min(timerWidth, 110), alignment: .trailing)
                         }
                     }
                     .frame(maxHeight: .infinity)
@@ -125,6 +125,7 @@ struct RunBar: View {
                         JobSymbol(state: notice.failed ? .failed : .succeeded)
                         Text(store.label(for: notice.action)).font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text(notice.failed ? "failed" : "finished").font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize()
                         Spacer(minLength: 0)
                     }
                     .frame(maxHeight: .infinity)
@@ -204,6 +205,11 @@ struct RunOutputView: View {
 
     private let settings: AppSettings
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var height
+    /// The state would leave no room for the output, so it scrolls along with it.
+    private var crowded: Bool { typeSize.isAccessibilitySize || height == .compact }
+
     /// What went wrong with following it, as opposed to the run itself.
     let problem: String?
     /// The server forgot it, so how it ended will not be known.
@@ -220,8 +226,9 @@ struct RunOutputView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            state.padding(.horizontal, 20)
+            if !crowded { state.padding(.horizontal, 20) }
             ScrollView {
+                if crowded { state.frame(maxWidth: .infinity, alignment: .leading).padding([.horizontal, .top], 16) }
                 if let why = job.error, !why.isEmpty, job.state == .failed {
                     Text(why)
                         .font(.subheadline)

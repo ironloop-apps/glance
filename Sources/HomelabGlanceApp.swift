@@ -10,6 +10,6 @@ struct HomelabGlanceApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { RootView() }
+        WindowGroup { ConnectedRoot() }
     }
 }

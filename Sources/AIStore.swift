@@ -17,17 +17,17 @@ final class AIStore {
     private(set) var switched = 0
     private(set) var refused = 0
 
-    private let settings: AppSettings
+    private let server: Connection
 
-    init(settings: AppSettings = .shared) {
-        self.settings = settings
+    init(server: Connection = AppSettings.shared.connection) {
+        self.server = server
     }
 
     @MainActor
     func load() async {
-        guard settings.isConfigured else { return }
+        guard server.isConfigured else { return }
         do {
-            let now = try await settings.client.ai()
+            let now = try await server.client.ai()
             status = now
             // switched from somewhere else after all
             refusals[now.provider] = nil
@@ -51,7 +51,7 @@ final class AIStore {
         Task {
             defer { switching = nil }
             do {
-                status = try await settings.client.useAI(provider: choice.id)
+                status = try await server.client.useAI(provider: choice.id)
                 loadError = nil
                 switched += 1
             } catch APIError.transport {
@@ -83,10 +83,5 @@ final class AIStore {
     private func refuse(_ choice: AIChoice, _ why: String) {
         refusals[choice.id] = why.asSentence
         refused += 1
-    }
-
-    @MainActor
-    func reset() {
-        status = nil; loadError = nil; unsupported = false; refusals = [:]
     }
 }

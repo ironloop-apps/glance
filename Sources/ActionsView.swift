@@ -7,31 +7,15 @@ struct ActionsView: View {
     @State private var query = ""
 
     var body: some View {
-        List {
-            if let error = store.loadError {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                }
-            }
-            if query.isEmpty {
-                groups
-                recent
+        Group {
+            if AppSettings.shared.isConfigured {
+                list
             } else {
-                results
-            }
-        }
-        .overlay {
-            if !AppSettings.shared.isConfigured {
                 ContentUnavailableView("Not connected", systemImage: "bolt",
                                        description: Text("Add the server in Settings on Home first."))
-            } else if query.isEmpty, !store.loaded, store.loadError == nil {
-                ProgressView().controlSize(.large)
             }
         }
-        .readableList()
         .navigationTitle("Actions")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search actions")
-        .refreshable { await store.load() }
         .navigationDestination(for: ActionPlace.self) { place in
             switch place {
             case .group(let name): ActionGroupView(name: name, store: store)
@@ -41,6 +25,26 @@ struct ActionsView: View {
             case .builds(let id): BuildsScreen(id: id, store: apps)
             }
         }
+    }
+
+    private var list: some View {
+        List {
+            if let error = store.loadError { LoadFailure(error) { await store.load() } }
+            if query.isEmpty {
+                groups
+                recent
+            } else {
+                results
+            }
+        }
+        .overlay {
+            if query.isEmpty, !store.loaded, store.loadError == nil {
+                ProgressView().controlSize(.large)
+            }
+        }
+        .readableList()
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search actions")
+        .refreshable { await store.load() }
     }
 
     private var groups: some View {
@@ -121,10 +125,21 @@ struct ActionGroupView: View {
                     }
                 }
             }
-            Section {
-                ForEach(group?.actions ?? []) { ActionRow(action: $0, store: store) }
-            } footer: {
-                Text("Swipe an action right, or touch and hold it, to put it on Home.")
+            if let actions = group?.actions, !actions.isEmpty {
+                Section {
+                    ForEach(actions) { ActionRow(action: $0, store: store) }
+                } footer: {
+                    Text("Swipe an action right, or touch and hold it, to put it on Home.")
+                }
+            }
+        }
+        .overlay {
+            if group == nil {
+                if store.loaded {
+                    ContentUnavailableView("No actions here", systemImage: "bolt", description: Text("The server no longer lists this group."))
+                } else {
+                    ProgressView().controlSize(.large)
+                }
             }
         }
         .readableList()
@@ -166,7 +181,7 @@ struct ActionRow: View {
             .padding(.vertical, 4)
         }
         .listRowInsets(.vertical, 0)
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
         .contextMenu { ActionMenu(action: action, store: store) }
         .swipeActions(edge: .leading) {
             Button(store.isPinned(action.id) ? "Remove from Home" : "Add to Home",
@@ -197,7 +212,7 @@ struct RunRow: View {
             Label {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(store.label(for: job.action))
-                    Text(RunSummary.describe(job)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(RunSummary.describe(job)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
             } icon: {
                 JobSymbol(state: job.state)
@@ -229,6 +244,9 @@ struct RunsView: View {
 
     var body: some View {
         List(store.recent) { RunRow(job: $0, store: store) }
+            .overlay {
+                if store.recent.isEmpty { ContentUnavailableView("No recent runs", systemImage: "clock") }
+            }
             .readableList()
             .navigationTitle("Recent runs")
             .refreshable { await store.load() }

@@ -14,6 +14,7 @@ struct HomeView: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var settings = AppSettings.shared
+    @State private var allProblems = false
 
     var body: some View {
         content
@@ -104,7 +105,7 @@ struct HomeView: View {
             } description: {
                 Text(problem)
             } actions: {
-                Button("Retry") { Task { await status.load() } }.buttonStyle(.borderedProminent)
+                RetryButton { await status.load() }.buttonStyle(.borderedProminent)
                 Button("Settings") { showingSettings = true }
             }
         } else {
@@ -114,11 +115,17 @@ struct HomeView: View {
 
     private func offline(_ problem: String) -> some View {
         Card {
-            InfoRow(icon: "wifi.slash", title: problem, emphasized: true, detail: "Trying again automatically.") {
-                Button("Retry") { Task { await status.load() } }
+            let stacked = typeSize.isAccessibilitySize
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                InfoRow(icon: "wifi.slash", title: problem, emphasized: true, detail: "Trying again automatically.") {}
+                RetryButton { await status.load() }
                     .fontWeight(.semibold)
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
+                    .padding(.trailing, 16)
+                    .padding(.leading, stacked ? 16 : 0)
+                    .padding(.bottom, stacked ? 12 : 0)
             }
         }
     }
@@ -130,7 +137,7 @@ struct HomeView: View {
         let problems = findings.filter { $0.level != .note }
         let notes = findings.filter { $0.level == .note }
         // when a whole machine goes, everything on it goes; name a few, count the rest
-        let limit = problems.count > 6 ? 5 : problems.count
+        let limit = problems.count > 6 && !allProblems ? 5 : problems.count
         if !problems.isEmpty {
             Card {
                 VStack(spacing: 0) {
@@ -140,8 +147,8 @@ struct HomeView: View {
                     }
                     if problems.count > limit {
                         rowDivider
-                        Button { open(.services) } label: {
-                            InfoRow(icon: "ellipsis", title: "\(problems.count - limit) more", detail: "") { Chevron() }
+                        Button { withAnimation { allProblems = true } } label: {
+                            InfoRow(icon: "ellipsis", title: "Show \(problems.count - limit) more", detail: "") {}
                         }
                         .buttonStyle(PressableStyle())
                     }
@@ -190,7 +197,7 @@ struct HomeView: View {
         } else if actions.loaded {
             SectionTitle("Quick actions")
             Card {
-                Text("In Actions, swipe an action right to put it here.")
+                Text("Open a group in Actions, then swipe an action right or touch and hold it to put it here.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(16)

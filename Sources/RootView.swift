@@ -1,8 +1,29 @@
 import SwiftUI
 
+/// Starts over when Settings closes with another server, so nothing about the old one
+/// stays on screen, and nothing still on its way from it can arrive in the new one.
+struct ConnectedRoot: View {
+    @State private var server = AppSettings.shared.connection
+    @State private var starts = 0
+
+    var body: some View {
+        RootView {
+            let now = AppSettings.shared.connection
+            guard now != server else { return }
+            StatusStore.forget()
+            PosterCache.clear()
+            server = now
+            starts += 1
+        }
+        .id(starts)
+    }
+}
+
 /// The tabs, and everything that can happen on any of them: links, the output
 /// sheet, the bar for running actions and restart failures.
 struct RootView: View {
+    let settingsClosed: () -> Void
+
     @State private var status = StatusStore()
     @State private var services = ServicesStore()
     @State private var actions = ActionsStore()
@@ -19,10 +40,6 @@ struct RootView: View {
     @State private var linked: HomelabAction?
     @State private var unknownLink: String?
 
-    /// Raised when Settings closes with another server, to start over with it.
-    @State private var connection = 0
-    @State private var connectedTo = RootView.server
-
     var body: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: AppTab.home) {
@@ -31,7 +48,7 @@ struct RootView: View {
                              showingSettings: $showingSettings,
                              open: { homePath.append($0) },
                              openAI: { tab = .ai },
-                             settingsClosed: applySettings)
+                             settingsClosed: settingsClosed)
                 }
             }
             Tab("Actions", systemImage: "bolt", value: AppTab.actions) {
@@ -46,7 +63,7 @@ struct RootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .modifier(RunAccessory(store: actions))
-        .whileVisible(restart: connection) { await status.run() }
+        .whileVisible { await status.run() }
         .autoRefresh(every: .seconds(60)) { await actions.load() }
         // quota moves slowly; the AI tab itself asks more often
         .autoRefresh(every: .seconds(300)) { await ai.load() }
@@ -85,26 +102,6 @@ struct RootView: View {
             Button("OK", role: .cancel) {}
         } message: { error in
             Text(error)
-        }
-    }
-
-    private static var server: [String] {
-        let settings = AppSettings.shared
-        return [settings.baseURL, settings.apiKey, settings.sideloadURL, settings.sideloadKey]
-    }
-
-    /// Nothing changes while an address is being typed; closing Settings applies it.
-    private func applySettings() {
-        guard connectedTo != Self.server else { return }
-        connectedTo = Self.server
-        status.reset(); services.reset(); actions.reset(); ai.reset(); watch.reset(); apps.reset()
-        homePath = []
-        actionsPath = []
-        connection += 1
-        Task {
-            await actions.load()
-            await ai.load()
-            await watch.load()
         }
     }
 
@@ -153,16 +150,11 @@ struct RootView: View {
     }
 }
 
-/// `isEnabled` needs iOS 26.1. Before that an accessory cannot be hidden without
-/// leaving an empty bar, so 26.0 goes without; tiles and rows still show progress.
+/// What is running, and how it ended, above the tabs. `isEnabled` needs iOS 26.1, the oldest supported.
 private struct RunAccessory: ViewModifier {
     let store: ActionsStore
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: store.barVisible) { RunBar(store: store) }
-        } else {
-            content
-        }
+        content.tabViewBottomAccessory(isEnabled: store.barVisible) { RunBar(store: store) }
     }
 }
