@@ -43,6 +43,38 @@ extension View {
     /// Only an iPad on its side without the sidebar is wide enough to need this; anywhere else
     /// a margin of its own would leave the list out of line with its title.
     func readableList() -> some View { modifier(ReadableList()) }
+
+    /// Binds ⌘R while this view is on screen.
+    func refreshShortcut(_ action: @escaping () async -> Void) -> some View {
+        modifier(ShortcutTrigger(title: "Refresh", key: "r", action: { Task { await action() } }))
+    }
+
+    /// Binds ⌘F while this view is on screen.
+    func searchShortcut(_ active: Binding<Bool>) -> some View {
+        modifier(ShortcutTrigger(title: "Search", key: "f", action: { active.wrappedValue = true }))
+    }
+}
+
+private struct ShortcutTrigger: ViewModifier {
+    let title: String
+    let key: KeyEquivalent
+    let action: () -> Void
+    @State private var active = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { active = true }
+            .onDisappear { active = false }
+            .background {
+                if active {
+                    Button(title, action: action)
+                        .keyboardShortcut(key, modifiers: .command)
+                        .opacity(0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
 }
 
 extension CGFloat {

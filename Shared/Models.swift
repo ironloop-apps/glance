@@ -95,7 +95,12 @@ struct Backup: Decodable {
 }
 
 enum BackupResult: String, Decodable {
-    case ok, partial, failed, running
+    case ok, partial, failed, running, unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 struct BackupRun: Decodable, Identifiable {
@@ -218,7 +223,12 @@ struct Job: Decodable, Identifiable {
 }
 
 enum JobState: String, Decodable {
-    case running, succeeded, failed
+    case running, succeeded, failed, unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 struct CaptureTarget: Decodable, Identifiable {
@@ -280,5 +290,10 @@ struct SideloadJob: Decodable, Identifiable {
 }
 
 enum SideloadJobState: String, Decodable {
-    case running, done, failed
+    case running, done, failed, unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }

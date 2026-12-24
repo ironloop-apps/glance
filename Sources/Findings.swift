@@ -96,7 +96,7 @@ enum Findings {
                 found.append(Finding(id: id, level: .warning, title: "\(name) backup is incomplete", detail: detail, target: .backups))
             case .ok where backup.isStale(run, now: now):
                 found.append(Finding(id: id, level: .warning, title: "\(name) backup is overdue", detail: "Last ran \(DateText.inline(run.startedAt, now: now)).", target: .backups))
-            case .ok, .running:
+            case .ok, .running, .unknown:
                 break
             }
         }

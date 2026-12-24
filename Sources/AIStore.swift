@@ -13,6 +13,8 @@ final class AIStore {
     private(set) var switchingSince = Date()
     /// Why the last switch to a provider did not happen, by provider.
     private(set) var refusals: [String: String] = [:]
+    /// Providers where the answer dropped and polling couldn't reach the server.
+    private(set) var unconfirmed: Set<String> = []
     /// Counts finished switches, for the haptic.
     private(set) var switched = 0
     private(set) var refused = 0
@@ -21,27 +23,39 @@ final class AIStore {
     private var confirmations = 0
 
     private let server: Connection
+    private let confirmTimeout: TimeInterval
+    private let pollInterval: Duration
 
-    init(server: Connection = AppSettings.shared.connection) {
+    init(
+        server: Connection = AppSettings.shared.connection,
+        confirmTimeout: TimeInterval = 150,
+        pollInterval: Duration = .seconds(5)
+    ) {
         self.server = server
+        self.confirmTimeout = confirmTimeout
+        self.pollInterval = pollInterval
     }
 
-    @MainActor
-    func load() async {
-        guard server.isConfigured else { return }
+    @MainActor @discardableResult
+    func load() async -> Bool {
+        guard server.isConfigured else { return false }
         do {
             let before = confirmations
             let now = try await server.client.ai()
-            guard before == confirmations else { return }
+            guard before == confirmations else { return true }
             status = now
             // switched from somewhere else after all
             refusals[now.provider] = nil
+            unconfirmed = []
             loadError = nil
             unsupported = false
+            return true
         } catch APIError.server(404, _) {
             unsupported = true
+            return true
         } catch {
             if !isCancellation(error) { loadError = error.localizedDescription }
+            return false
         }
     }
 
@@ -53,6 +67,7 @@ final class AIStore {
         switching = choice.id
         switchingSince = Date()
         refusals = [:]
+        unconfirmed = []
         Task {
             defer { switching = nil }
             do {
@@ -62,10 +77,14 @@ final class AIStore {
                 switched += 1
             } catch APIError.transport {
                 // the phone lost the answer, which says nothing about the switch
-                if await confirmed(choice.id) {
+                switch await confirmed(choice.id) {
+                case .switched:
                     switched += 1
-                } else {
+                case .rejected:
                     refuse(choice, "The connection dropped before the server answered.")
+                case .unconfirmed:
+                    unconfirmed.insert(choice.id)
+                    refused += 1
                 }
             } catch {
                 refuse(choice, error.localizedDescription)
@@ -73,16 +92,23 @@ final class AIStore {
         }
     }
 
+    private enum Confirmation {
+        case switched, rejected, unconfirmed
+    }
+
     /// Asks who is active until the test must be over.
     @MainActor
-    private func confirmed(_ id: String) async -> Bool {
-        let deadline = switchingSince.addingTimeInterval(150)
+    private func confirmed(_ id: String) async -> Confirmation {
+        let deadline = switchingSince.addingTimeInterval(confirmTimeout)
+        var answered = false
         repeat {
-            await load()
-            if status?.provider == id { return true }
-            try? await Task.sleep(for: .seconds(5))
+            if await load() {
+                answered = true
+                if status?.provider == id { return .switched }
+            }
+            try? await Task.sleep(for: pollInterval)
         } while Date() < deadline
-        return false
+        return answered ? .rejected : .unconfirmed
     }
 
     @MainActor

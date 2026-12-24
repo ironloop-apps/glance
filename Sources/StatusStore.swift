@@ -10,6 +10,8 @@ final class StatusStore {
     private(set) var problem: String?
     /// The server answered but refused the key: trying again can't help.
     private(set) var keyRefused = false
+    /// The server answered in a format this version doesn't understand.
+    private(set) var answerUnreadable = false
 
     private var failures = 0
     private var savedAt: Date?
@@ -60,8 +62,19 @@ final class StatusStore {
                 guard let self else { return }
                 do {
                     for try await event in EventStream(client: client).events() {
-                        self.lastHeard = Date()
-                        if case .status(let status, let raw) = event { self.accept(status, raw: raw) }
+                        switch event {
+                        case .status(let status, let raw):
+                            self.lastHeard = Date()
+                            self.accept(status, raw: raw)
+                        case .other:
+                            self.lastHeard = Date()
+                        case .unreadable:
+                            self.fresh = false
+                            self.keyRefused = false
+                            self.answerUnreadable = true
+                            self.problem = APIError.unreadable.errorDescription
+                            return
+                        }
                     }
                 } catch {}
             }
@@ -82,15 +95,18 @@ final class StatusStore {
             let data = try await server.client.statusData()
             // the server was changed meanwhile: its answer must not be saved
             guard !Task.isCancelled else { return }
-            accept(try APIClient.decoder.decode(Status.self, from: data), raw: data)
+            accept(try APIClient.decode(Status.self, from: data), raw: data)
         } catch {
             if isCancellation(error) { return }
             failures += 1
+            let isUnreadable = if case APIError.unreadable = error { true } else { false }
             // one miss is often just a hiccup, so it takes two to call live data old
-            guard !fresh || failures >= 2 else { return }
+            guard !fresh || failures >= 2 || isUnreadable else { return }
             fresh = false
             problem = error.localizedDescription
-            if case APIError.unauthorized = error { keyRefused = true } else { keyRefused = false }
+            keyRefused = false
+            answerUnreadable = isUnreadable
+            if case APIError.unauthorized = error { keyRefused = true }
         }
     }
 
@@ -98,6 +114,7 @@ final class StatusStore {
     private func accept(_ new: Status, raw: Data) {
         problem = nil
         keyRefused = false
+        answerUnreadable = false
         failures = 0
         // a slow answer to a question can arrive after newer news from the stream
         if fresh, let status, new.generatedAt < status.generatedAt { return }

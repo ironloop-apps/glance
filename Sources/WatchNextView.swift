@@ -67,8 +67,12 @@ final class WatchNextStore {
                     guard await load() else { continue }
                     // the list from before says "not refreshing" too, until the server gets going
                     if data?.refreshing ?? false { seen = true; continue }
-                    if seen || data?.generatedAt != before || turn >= 5 {
+                    if seen || data?.generatedAt != before {
                         if let error = data?.error { actionError = error }
+                        return
+                    }
+                    if turn >= 5 {
+                        actionError = data?.error ?? "The server didn't start making new picks."
                         return
                     }
                 }
@@ -257,6 +261,7 @@ struct WatchNextView: View {
             }
         }
         .refreshable { await store.load() }
+        .refreshShortcut { await store.load() }
         .autoRefresh(every: .seconds(120)) { await store.load() }
         .sheet(item: $store.detail) { WatchDetailSheet(detail: $0, store: store) }
         .sensoryFeedback(.selection, trigger: store.turn)
@@ -303,7 +308,9 @@ struct WatchNextView: View {
                 }
                 footer(data)
             }
+            .frame(maxWidth: .readable)
             .padding(.bottom)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -455,6 +462,8 @@ private struct TonightCard: View {
                         .foregroundStyle(beside ? Color(.systemBackground) : .black)
                         .background(beside ? Color.primary : .white, in: .capsule)
                 }
+                .contentShape(.hoverEffect, .capsule)
+                .hoverEffect()
                 .accessibilityHint("Opens it in the player")
             }
             if let another {
@@ -462,6 +471,8 @@ private struct TonightCard: View {
                     pill("Another", "shuffle")
                         .background(beside ? Color(.secondarySystemFill) : .white.opacity(0.22), in: .capsule)
                 }
+                .contentShape(.hoverEffect, .capsule)
+                .hoverEffect()
             }
         }
         .buttonStyle(PressableStyle())
@@ -520,6 +531,7 @@ private struct PosterCard: View {
             .contentShape(.rect)
         }
         .buttonStyle(PressableStyle())
+        .hoverEffect()
         .accessibilityElement(children: .combine)
         .contextMenu {
             Button("Details", systemImage: "info.circle", action: show)

@@ -30,6 +30,9 @@ final class ActionsStore {
     private(set) var recent: [Job] = []
     private(set) var loaded = false
     private(set) var loadError: String?
+    /// Why the list on screen is not the latest, after more than one miss.
+    private(set) var stale: String?
+    private var misses = 0
     /// Latest job of each action that is in flight, for progress on its row.
     private(set) var running: [String: Job?] = [:]
     /// Last finished run of each action this session, for its row.
@@ -46,6 +49,12 @@ final class ActionsStore {
     private(set) var announced: Notice?
     /// Runs already told about, so none is told twice.
     private var told: Set<String> = []
+    /// Runs already seen in this session, so an older one is never taken for a new start.
+    private var knownJobIDs: Set<String> = []
+    /// False until the server's recent list has answered at least once.
+    private var hasLoadedRecent = false
+    /// Running jobs whose per-job payload couldn't be read, so reloading doesn't loop on them.
+    private var unreadableJobs: Set<String> = []
     /// Failures nobody has opened or closed yet, oldest first.
     private var unseen: [Notice] = []
     /// The output sheet, on whatever tab is open.
@@ -160,10 +169,23 @@ final class ActionsStore {
             for action in actions where action.isAvailable && before.contains(action.id) { results[action.id] = nil }
             loaded = true
             loadError = nil
+            misses = 0
+            stale = nil
         } catch {
             if isCancellation(error) { return }
-            if case APIError.server(404, _) = error { loadError = "This server has no actions."; return }
-            loadError = error.localizedDescription
+            misses += 1
+            let message: String
+            if case APIError.server(404, _) = error {
+                message = "This server has no actions."
+            } else {
+                message = error.localizedDescription
+            }
+            if !loaded {
+                loadError = message
+            } else if misses >= 2 {
+                stale = message
+            }
+            return
         }
         await loadRecent()
     }
@@ -172,9 +194,11 @@ final class ActionsStore {
     private func loadRecent() async {
         // older servers have no such endpoint; the list is optional
         guard let list = try? await server.client.recentJobs() else { return }
+        hasLoadedRecent = true
         recent = list.jobs
+        knownJobIDs.formUnion(recent.map(\.id))
         // runs started before this launch, or from somewhere else
-        for job in recent where job.isRunning && !isRunning(job.action) {
+        for job in recent where job.isRunning && !isRunning(job.action) && !unreadableJobs.contains(job.id) {
             running.updateValue(job, forKey: job.action)
             // contact is back
             settle(job.action)
@@ -182,6 +206,7 @@ final class ActionsStore {
         }
         // a run that was lost has ended after all
         for job in recent where !job.isRunning && lost.contains(job.action) && results[job.action]?.id == job.id {
+            unreadableJobs.remove(job.id)
             settle(job.action)
             results[job.action] = job
         }
@@ -201,17 +226,46 @@ final class ActionsStore {
         running.updateValue(nil, forKey: action.id)
         settle(action.id)
         if showOutput { show(action.id) }
+        let hadRecent = hasLoadedRecent
+        let knownIDs = knownJobIDs
         Task {
             do {
                 let job = try await server.client.run(action: action.id)
-                running.updateValue(job, forKey: action.id)
+                knownJobIDs.insert(job.id)
+                if job.action != action.id { running.removeValue(forKey: action.id) }
+                running.updateValue(job, forKey: job.action)
                 await follow(job)
+            } catch APIError.transport(let message, let code) {
+                if code?.isOffline == true {
+                    running.removeValue(forKey: action.id)
+                    failStart(action.id, with: message)
+                    return
+                }
+                await loadRecent()
+                if Task.isCancelled {
+                    running.removeValue(forKey: action.id)
+                    return
+                }
+                if let live = recent.filter({ $0.action == action.id && $0.isRunning && !unreadableJobs.contains($0.id) })
+                    .max(by: { $0.startedAt < $1.startedAt }) {
+                    running.updateValue(live, forKey: action.id)
+                    await follow(live)
+                    return
+                }
+                running.removeValue(forKey: action.id)
+                if hadRecent,
+                   let done = recent.filter({ $0.action == action.id && !$0.isRunning && !knownIDs.contains($0.id) })
+                    .max(by: { $0.startedAt < $1.startedAt }) {
+                    results[action.id] = done
+                    finished = done
+                    announce(done, followed: true)
+                    return
+                }
+                failStart(action.id, with: "No answer from the server; it may have started.")
             } catch {
                 running.removeValue(forKey: action.id)
                 if !isCancellation(error) {
-                    errors[action.id] = error.localizedDescription
-                    show(Notice(action: action.id, failed: true))
-                    refused += 1
+                    failStart(action.id, with: error.localizedDescription)
                 }
             }
         }
@@ -224,10 +278,12 @@ final class ActionsStore {
     /// Follows a run that is already in `running` until it ends.
     @MainActor
     private func follow(_ job: Job) async {
+        knownJobIDs.insert(job.id)
         do {
             let done = try await settle(job) { [weak self] in
                 self?.running.updateValue($0, forKey: job.action)
             }
+            knownJobIDs.insert(done.id)
             running.removeValue(forKey: job.action)
             settle(job.action)
             results[job.action] = done
@@ -239,6 +295,9 @@ final class ActionsStore {
             results[job.action] = job
             if case APIError.server(404, _) = error {
                 errors[job.action] = "The server no longer knows this run, so how it ended is unknown."
+            } else if case APIError.unreadable = error {
+                unreadableJobs.insert(job.id)
+                errors[job.action] = error.localizedDescription
             } else if !isCancellation(error) {
                 errors[job.action] = "Lost contact with the server. The run may still be going."
             }
@@ -262,6 +321,7 @@ final class ActionsStore {
             } catch {
                 failures += 1
                 if case APIError.server(404, _) = error { throw error }
+                if case APIError.unreadable = error { throw error }
                 if failures >= 15 || isCancellation(error) { throw error }
             }
         }
@@ -269,6 +329,13 @@ final class ActionsStore {
     }
 
     // MARK: Results
+
+    @MainActor
+    private func failStart(_ action: String, with message: String) {
+        errors[action] = message
+        if shown?.id != action { show(Notice(action: action, failed: true)) }
+        refused += 1
+    }
 
     /// Nothing is wrong with this action any more.
     private func settle(_ action: String) {

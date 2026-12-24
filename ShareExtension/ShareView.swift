@@ -66,7 +66,7 @@ struct ShareView: View {
                             Button("Retry") { Task { await loadTargets() } }
                         } else if offered.isEmpty {
                             Text(targets.isEmpty
-                                 ? "No targets configured"
+                                 ? "No destinations set up on the server"
                                  : "Nothing here accepts this")
                                 .foregroundStyle(.secondary)
                         }
@@ -134,7 +134,7 @@ struct ShareView: View {
                     try? await Task.sleep(for: .milliseconds(600))
                     done()
                 } else {
-                    status = result.detail ?? "Failed"
+                    status = result.detail ?? "Couldn't save it"
                 }
             } catch {
                 status = error.localizedDescription

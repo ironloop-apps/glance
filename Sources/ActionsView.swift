@@ -6,6 +6,7 @@ struct ActionsView: View {
     let apps: SideloadStore
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
+    @State private var searching = false
 
     var body: some View {
         Group {
@@ -30,6 +31,7 @@ struct ActionsView: View {
 
     private var list: some View {
         List {
+            if let stale = store.stale { StaleNote(stale) }
             if let error = store.loadError { LoadFailure(error) { await store.load() } }
             if query.isEmpty {
                 groups
@@ -44,8 +46,10 @@ struct ActionsView: View {
             }
         }
         .readableList()
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search actions")
+        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search actions")
         .refreshable { await store.load() }
+        .refreshShortcut { await store.load() }
+        .searchShortcut($searching)
     }
 
     private var groups: some View {
@@ -120,6 +124,7 @@ struct ActionGroupView: View {
 
     var body: some View {
         List {
+            if let stale = store.stale { StaleNote(stale) }
             if let actions = group?.actions, !actions.isEmpty {
                 Section {
                     ForEach(actions) { ActionRow(action: $0, store: store) }
@@ -140,6 +145,7 @@ struct ActionGroupView: View {
         .readableList()
         .navigationTitle(name)
         .refreshable { await store.load() }
+        .refreshShortcut { await store.load() }
     }
 }
 
@@ -246,5 +252,6 @@ struct RunsView: View {
             .readableList()
             .navigationTitle("Recent runs")
             .refreshable { await store.load() }
+            .refreshShortcut { await store.load() }
     }
 }

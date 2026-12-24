@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import Glance
 
 @MainActor
@@ -52,7 +55,11 @@ final class GlanceTests: XCTestCase {
         XCTAssertEqual(words(502, #"{"target":"notes","ok":false,"detail":"disk full"}"#), "Disk full.")
         XCTAssertEqual(words(502, "<html><h1>502 Bad Gateway</h1></html>"), "The server is not answering.")
         XCTAssertEqual(words(500, ""), "The server answered with an error (500).")
+        XCTAssertEqual(words(413, ""), "Too large for the server to accept.")
+        XCTAssertEqual(words(502, "502 Bad Gateway\n"), "The server is not answering.")
         XCTAssertEqual(words(401, "unauthorized"), "API key rejected")
+        XCTAssertEqual(APIError.unreadable.errorDescription,
+                       "The server's answer wasn't understood. Glance may need an update.")
     }
 
     func testRunIsFollowedToItsEnd() async throws {
@@ -154,9 +161,254 @@ final class GlanceTests: XCTestCase {
     func testStreamLines() throws {
         let json = String(decoding: try JSONSerialization.data(withJSONObject: SampleData.object(SampleData.json)), as: UTF8.self)
         guard case .status = StreamEvent("data: " + json) else { return XCTFail("a status") }
-        for line in [": ping", "event: status", "data: {}", ""] {
+        for line in [": ping", "event: status", ""] {
             guard case .other = StreamEvent(line) else { return XCTFail("only a sign of life: \(line)") }
         }
+        for line in ["data: {}", #"data: {"generated_at":"not-a-date"}"#] {
+            guard case .unreadable = StreamEvent(line) else { return XCTFail("should be unreadable: \(line)") }
+        }
+    }
+
+    func testUnknownEnumValuesAndUnreadableDecoding() throws {
+        let job = try APIClient.decode(Job.self, from: Data(#"{"id":"j1","action":"a","state":"queued","started_at":"2026-10-03T12:00:00Z"}"#.utf8))
+        XCTAssertEqual(job.state, .unknown)
+
+        let backup = try APIClient.decode(BackupRun.self, from: Data(#"{"job":"daily","started_at":"2026-10-03T12:00:00Z","duration_s":10,"result":"skipped"}"#.utf8))
+        XCTAssertEqual(backup.result, .unknown)
+
+        let sideload = try APIClient.decode(SideloadJob.self, from: Data(#"{"id":"s1","app":"reader","state":"verifying","changed":false}"#.utf8))
+        XCTAssertEqual(sideload.state, .unknown)
+
+        XCTAssertThrowsError(try APIClient.decode(Status.self, from: Data(#"{"generated_at":"not-a-date"}"#.utf8))) { error in
+            guard case APIError.unreadable = error else { return XCTFail("expected unreadable, got \(error)") }
+        }
+    }
+
+    func testTransportCodesClassifyOfflineVsLostOrTimedOut() {
+        XCTAssertTrue(URLError.Code.notConnectedToInternet.isOffline)
+        XCTAssertFalse(URLError.Code.notConnectedToInternet.isLostOrTimedOut)
+        XCTAssertTrue(URLError.Code.cannotConnectToHost.isOffline)
+        XCTAssertTrue(URLError.Code.networkConnectionLost.isLostOrTimedOut)
+        XCTAssertFalse(URLError.Code.networkConnectionLost.isOffline)
+        XCTAssertTrue(URLError.Code.timedOut.isLostOrTimedOut)
+        XCTAssertFalse(URLError.Code.timedOut.isOffline)
+    }
+
+    func testActionsStoreMissesAndStale() async throws {
+        var failActions = true
+        var askedPaths: [String] = []
+        let server = SampleServer()
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            askedPaths.append(path)
+            if path == "/api/v1/actions", failActions {
+                throw APIError.transport("timed out", .timedOut)
+            }
+            return try await server.answer(request)
+        }
+
+        let store = ActionsStore()
+        await store.load()
+        XCTAssertFalse(store.loaded)
+        XCTAssertNotNil(store.loadError)
+        XCTAssertFalse(askedPaths.contains("/api/v1/jobs"), "skip recent jobs when actions failed")
+
+        failActions = false
+        await store.load()
+        XCTAssertTrue(store.loaded)
+        XCTAssertNil(store.loadError)
+        XCTAssertNil(store.stale)
+
+        failActions = true
+        await store.load()
+        XCTAssertNil(store.loadError)
+        XCTAssertNil(store.stale, "one missed refresh must not warn")
+
+        await store.load()
+        XCTAssertNil(store.loadError)
+        XCTAssertNotNil(store.stale, "two missed refreshes show a stale note")
+
+        failActions = false
+        await store.load()
+        XCTAssertNil(store.stale)
+    }
+
+    func testActionRunTransportErrorChecksRecentJobs() async throws {
+        let server = SampleServer()
+        var recentOverride: [[String: Any]]?
+        var jobOverride: [String: Any]?
+        var runError: Error?
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path.hasPrefix("/api/v1/actions/"), let runError {
+                throw runError
+            }
+            if path == "/api/v1/jobs", let recentOverride {
+                let data = try JSONSerialization.data(withJSONObject: ["jobs": recentOverride])
+                return (data, 200)
+            }
+            if path == "/api/v1/jobs/j-lost", let jobOverride {
+                let data = try JSONSerialization.data(withJSONObject: jobOverride)
+                return (data, 200)
+            }
+            return try await server.answer(request)
+        }
+
+        let store = ActionsStore()
+        await store.load()
+        let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
+
+        // Offline error never reached the server
+        runError = APIError.transport("The Internet connection appears to be offline.", .notConnectedToInternet)
+        store.run(action, showOutput: true)
+        try await wait("offline refusal") { !store.isRunning(action.id) && store.errors[action.id] != nil }
+        XCTAssertEqual(store.errors[action.id], "The Internet connection appears to be offline.")
+        XCTAssertNil(store.announced, "failure is already shown in the open sheet")
+        store.shown = nil
+
+        // Lost answer where recent jobs show it did not start
+        runError = APIError.transport("timed out", .timedOut)
+        recentOverride = []
+        store.run(action)
+        try await wait("uncertain refusal") { !store.isRunning(action.id) && store.errors[action.id] != nil }
+        XCTAssertEqual(store.errors[action.id], "No answer from the server; it may have started.")
+        store.dismissAnnouncement()
+
+        // Lost answer where recent jobs show it is running
+        let now = Date.iso8601Plain.string(from: Date())
+        let runningJob: [String: Any] = ["id": "j-lost", "action": action.id, "state": "running", "started_at": now]
+        recentOverride = [runningJob]
+        jobOverride = runningJob
+        store.run(action)
+        try await wait("picked up as running") { (store.running[action.id] ?? nil)?.id == "j-lost" }
+        XCTAssertNil(store.errors[action.id])
+        let finishedJob: [String: Any] = ["id": "j-lost", "action": action.id, "state": "succeeded", "started_at": now, "ended_at": now]
+        recentOverride = [finishedJob]
+        jobOverride = finishedJob
+        try await wait("picked up job finishes") { !store.isRunning(action.id) }
+        XCTAssertEqual(store.results[action.id]?.state, .succeeded)
+    }
+
+    func testActionRunTransportErrorDoesNotMistakeOldJobForStart() async throws {
+        let server = SampleServer()
+        var jobsAnswer: Result<[[String: Any]], Error>?
+        var runAnswer: Result<[String: Any], Error>?
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path.hasPrefix("/api/v1/actions/"), let runAnswer {
+                let data = try JSONSerialization.data(withJSONObject: try runAnswer.get())
+                return (data, 200)
+            }
+            if path == "/api/v1/jobs", let jobsAnswer {
+                let data = try JSONSerialization.data(withJSONObject: ["jobs": try jobsAnswer.get()])
+                return (data, 200)
+            }
+            return try await server.answer(request)
+        }
+
+        // First load never received recent jobs; a later lost start must not pick up an old job
+        let earlier = Date.iso8601Plain.string(from: Date().addingTimeInterval(-3_600))
+        let oldJob: [String: Any] = ["id": "j-old", "action": "filter-resume", "state": "succeeded", "started_at": earlier, "ended_at": earlier]
+        jobsAnswer = .failure(APIError.transport("timed out", .timedOut))
+        let coldStore = ActionsStore()
+        await coldStore.load()
+        let action = try XCTUnwrap(coldStore.actions.first { $0.id == "filter-resume" })
+
+        runAnswer = .failure(APIError.transport("timed out", .timedOut))
+        jobsAnswer = .success([oldJob])
+        coldStore.run(action)
+        try await wait("cold uncertain refusal") { !coldStore.isRunning(action.id) && coldStore.errors[action.id] != nil }
+        XCTAssertEqual(coldStore.errors[action.id], "No answer from the server; it may have started.")
+        XCTAssertNil(coldStore.results[action.id])
+        XCTAssertEqual(coldStore.announced?.failed, true)
+
+        // Two finished runs while recent jobs fail, then a lost third run must not pick up the first
+        jobsAnswer = .success([])
+        let store = ActionsStore()
+        await store.load()
+        jobsAnswer = .failure(APIError.transport("timed out", .timedOut))
+
+        let now = Date.iso8601Plain.string(from: Date())
+        let firstJob: [String: Any] = ["id": "j-first", "action": action.id, "state": "succeeded", "started_at": now, "ended_at": now]
+        runAnswer = .success(firstJob)
+        store.run(action)
+        try await wait("first run finishes") { !store.isRunning(action.id) && store.results[action.id]?.id == "j-first" }
+        store.dismissAnnouncement()
+
+        let secondJob: [String: Any] = ["id": "j-second", "action": action.id, "state": "succeeded", "started_at": now, "ended_at": now]
+        runAnswer = .success(secondJob)
+        store.run(action)
+        try await wait("second run finishes") { !store.isRunning(action.id) && store.results[action.id]?.id == "j-second" }
+        store.dismissAnnouncement()
+
+        runAnswer = .failure(APIError.transport("timed out", .timedOut))
+        jobsAnswer = .success([secondJob, firstJob])
+        store.run(action)
+        try await wait("third run uncertain refusal") { !store.isRunning(action.id) && store.errors[action.id] != nil }
+        XCTAssertEqual(store.errors[action.id], "No answer from the server; it may have started.")
+        XCTAssertEqual(store.results[action.id]?.id, "j-second")
+        XCTAssertEqual(store.announced?.failed, true)
+    }
+
+    func testFollowDecodingErrorSaysUnreadable() async throws {
+        let server = SampleServer()
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET", path.hasPrefix("/api/v1/jobs/") {
+                return (Data("{}".utf8), 200)
+            }
+            return try await server.answer(request)
+        }
+
+        let store = ActionsStore()
+        await store.load()
+        let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
+        store.run(action)
+        try await wait("unreadable error") { !store.isRunning(action.id) && store.errors[action.id] != nil }
+        XCTAssertEqual(store.errors[action.id], APIError.unreadable.errorDescription)
+    }
+
+    func testAISwitchUnconfirmedVsRejectedAndSwitched() async throws {
+        let server = SampleServer()
+        var aiAnswer: Result<Data, Error>?
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/ai/provider" {
+                throw APIError.transport("lost", .networkConnectionLost)
+            }
+            if request.httpMethod == "GET", path == "/api/v1/ai", let aiAnswer {
+                return (try aiAnswer.get(), 200)
+            }
+            return try await server.answer(request)
+        }
+
+        let store = AIStore(confirmTimeout: 0.12, pollInterval: .milliseconds(30))
+        await store.load()
+        let gemini = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
+
+        // All polls fail -> unconfirmed, not "Not switched"
+        aiAnswer = .failure(APIError.transport("still offline", .notConnectedToInternet))
+        store.use(gemini)
+        try await wait("unconfirmed finishes") { store.switching == nil }
+        XCTAssertTrue(store.unconfirmed.contains("gemini"))
+        XCTAssertTrue(store.refusals.isEmpty)
+
+        // Poll answers with old provider -> rejected
+        aiAnswer = nil
+        store.use(gemini)
+        try await wait("rejected finishes") { store.switching == nil }
+        XCTAssertEqual(store.refusals["gemini"], "The connection dropped before the server answered.")
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+
+        // Poll answers with new provider -> switched
+        var switchedJSON = SampleData.object(SampleData.aiJSON)
+        switchedJSON["provider"] = "gemini"
+        aiAnswer = .success(try JSONSerialization.data(withJSONObject: switchedJSON))
+        store.use(gemini)
+        try await wait("switched finishes") { store.switching == nil }
+        XCTAssertEqual(store.status?.provider, "gemini")
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+        XCTAssertTrue(store.refusals.isEmpty)
     }
 
     func testWhatCanBeShared() {

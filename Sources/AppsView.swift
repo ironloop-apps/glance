@@ -63,6 +63,7 @@ final class SideloadStore {
                 case .done: outcomes[app.id] = Outcome(text: job.changed ? "Updated, ready to install" : "Already up to date", failed: false)
                 case .failed: outcomes[app.id] = Outcome(text: job.error ?? "Update failed", failed: true)
                 case .running: outcomes[app.id] = Outcome(text: "Still updating after 15 minutes. Check again later.", failed: true)
+                case .unknown: outcomes[app.id] = Outcome(text: "The server's answer wasn't understood. Glance may need an update.", failed: true)
                 }
                 await load()
             } catch {
@@ -130,6 +131,7 @@ struct AppsView: View {
         }
         .readableList()
         .refreshable { await store.load() }
+        .refreshShortcut { await store.load() }
         .autoRefresh(every: .seconds(60)) { await store.load() }
     }
 
@@ -220,6 +222,7 @@ struct BuildsView: View {
         .navigationTitle(app.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
+        .refreshShortcut { await load() }
         // coming back from another tab must not fetch, or drop, the pages already here
         .task { if builds.isEmpty { await load() } }
     }

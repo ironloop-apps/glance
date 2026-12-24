@@ -116,6 +116,7 @@ struct RunBar: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .hoverEffect()
                 .accessibilityHint("Shows the output")
             } else if let notice = store.announced {
                 Button {
@@ -132,12 +133,14 @@ struct RunBar: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .hoverEffect()
                 .accessibilityHint("Shows the output")
                 Button { store.dismissAnnouncement() } label: {
                     Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(.rect)
                 }
                     .accessibilityLabel("Dismiss")
                     .buttonStyle(.plain)
+                    .hoverEffect()
                     .foregroundStyle(.secondary)
             }
         }
@@ -158,6 +161,9 @@ struct JobSymbol: View {
         case .failed:
             Image(systemName: "xmark").fontWeight(.bold).foregroundStyle(.red)
                 .accessibilityLabel("Failed")
+        case .unknown:
+            Image(systemName: "questionmark").fontWeight(.bold).foregroundStyle(.secondary)
+                .accessibilityLabel("Unknown")
         }
     }
 }
@@ -180,7 +186,7 @@ struct RunSheet: View {
                 } else if let job = store.latest(run.id) {
                     RunOutputView(job: job, title: run.title, problem: store.errors[run.id], server: store.server).id(job.id)
                 } else {
-                    ProgressView()
+                    ContentUnavailableView("No longer kept", systemImage: "clock", description: Text("The server only keeps the newest runs."))
                 }
             }
             .navigationTitle(run.title)
@@ -294,6 +300,8 @@ struct RunOutputView: View {
         case .failed:
             // zero says nothing; anything else helps to find the cause
             return job.exitCode.flatMap { $0 == 0 ? nil : "Failed with code \($0)" } ?? "Failed"
+        case .unknown:
+            return "Result unknown"
         }
     }
 

@@ -9,7 +9,7 @@ struct ConnectedRoot: View {
     var body: some View {
         RootView {
             let now = AppSettings.shared.connection
-            guard now != server else { return }
+            guard now.baseURL != server.baseURL || now.apiKey != server.apiKey else { return }
             StatusStore.forget()
             PosterCache.clear()
             server = now
@@ -38,6 +38,7 @@ struct RootView: View {
 
     /// Set by a link: the action it asks about, once the list has loaded.
     @State private var linked: HomelabAction?
+    @State private var pendingLink: String?
     @State private var unknownLink: String?
     @State private var showingRestartError = false
     @State private var settingsEdited = false
@@ -50,7 +51,13 @@ struct RootView: View {
                              showingSettings: $showingSettings, settingsEdited: $settingsEdited,
                              open: { if homePath.last != $0 { homePath.append($0) } },
                              openAI: { tab = .ai },
-                             settingsClosed: settingsClosed)
+                             settingsClosed: {
+                                 let now = AppSettings.shared.connection
+                                 if now.sideloadURL != apps.server.sideloadURL || now.sideloadKey != apps.server.sideloadKey {
+                                     apps = SideloadStore(server: now)
+                                 }
+                                 settingsClosed()
+                             })
                 }
             }
             Tab("Actions", systemImage: "bolt", value: AppTab.actions) {
@@ -77,6 +84,14 @@ struct RootView: View {
         // the list of actions waits a minute between tries; the server just came back
         .onChange(of: status.fresh) { _, fresh in
             if fresh, !actions.loaded { Task { await actions.load() } }
+        }
+        .task(id: PendingLink(id: pendingLink, loaded: actions.loaded, covered: covered)) {
+            guard let id = pendingLink, actions.loaded, !covered else { return }
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, pendingLink == id else { return }
+            pendingLink = nil
+            tab = .actions
+            ask(about: id)
         }
         .sensoryFeedback(.error, trigger: actions.refused)
         .sensoryFeedback(trigger: actions.finished?.id) { _, _ in
@@ -118,6 +133,12 @@ struct RootView: View {
         let covered: Bool
     }
 
+    private struct PendingLink: Equatable {
+        let id: String?
+        let loaded: Bool
+        let covered: Bool
+    }
+
     private var covered: Bool { showingSettings || actions.shown != nil || watch.detail != nil }
 
     private func isPresent<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
@@ -132,6 +153,7 @@ struct RootView: View {
         showingSettings = false
         actions.shown = nil
         watch.closeDetail()
+        if case .action = route {} else { pendingLink = nil }
         switch route {
         case .home: tab = .home; homePath = []
         case .services: tab = .home; homePath = [.services]
@@ -144,10 +166,14 @@ struct RootView: View {
         case .action(let id):
             tab = .actions
             actionsPath = []
+            pendingLink = id
             if actions.actions.isEmpty { await actions.load() }
             // an alert cannot appear while a sheet is still leaving
             if covered { try? await Task.sleep(for: .milliseconds(700)) }
-            ask(about: id)
+            if actions.loaded, pendingLink == id {
+                pendingLink = nil
+                ask(about: id)
+            }
         }
     }
 

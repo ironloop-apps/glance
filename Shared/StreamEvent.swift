@@ -6,10 +6,16 @@ enum StreamEvent {
     case status(Status, raw: Data)
     /// Anything else, pings included: the connection is alive.
     case other
+    /// A data line that could not be decoded.
+    case unreadable
 
     init(_ line: String) {
         guard line.hasPrefix("data: ") else { self = .other; return }
         let data = Data(line.dropFirst(6).utf8)
-        self = (try? APIClient.decoder.decode(Status.self, from: data)).map { .status($0, raw: data) } ?? .other
+        if let status = try? APIClient.decoder.decode(Status.self, from: data) {
+            self = .status(status, raw: data)
+        } else {
+            self = .unreadable
+        }
     }
 }

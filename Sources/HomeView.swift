@@ -14,6 +14,7 @@ struct HomeView: View {
     let settingsClosed: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var settings = AppSettings.shared
     @State private var allProblems = false
 
@@ -28,6 +29,7 @@ struct HomeView: View {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
                 }
             }
+            .refreshShortcut(refresh)
             .sheet(isPresented: $showingSettings, onDismiss: settingsClosed) { SettingsView(settings: settings, edited: $settingsEdited) }
             .navigationDestination(for: HomePlace.self) { place in
                 destination(place)
@@ -47,7 +49,9 @@ struct HomeView: View {
         guard connected else { return "Glance" }
         guard status.status != nil, status.fresh else {
             if status.problem == nil { return "Checking" }
-            return status.keyRefused ? "Key not accepted" : "Can't reach home"
+            if status.keyRefused { return "Key not accepted" }
+            if status.answerUnreadable { return "Can't read answer" }
+            return "Can't reach home"
         }
         let problems = findings.count { $0.level != .note }
         switch problems {
@@ -96,15 +100,15 @@ struct HomeView: View {
                 .padding(.bottom)
                 .frame(maxWidth: .infinity)
             }
-            .refreshable {
-                await status.load()
-                await actions.load()
-                await ai.load()
-            }
+            .refreshable { await refresh() }
         } else if let problem = status.problem {
             ContentUnavailableView {
-                Label(status.keyRefused ? "The server refused the key" : "No answer from the server",
-                      systemImage: status.keyRefused ? "key" : "wifi.slash")
+                Label(status.keyRefused ? "The server refused the key"
+                      : status.answerUnreadable ? "The server's answer wasn't understood"
+                      : "No answer from the server",
+                      systemImage: status.keyRefused ? "key"
+                      : status.answerUnreadable ? "exclamationmark.triangle"
+                      : "wifi.slash")
             } description: {
                 Text(problem)
             } actions: {
@@ -120,13 +124,22 @@ struct HomeView: View {
         }
     }
 
+    private func refresh() async {
+        guard connected else { return }
+        async let s: Void = status.load()
+        async let a: Void = actions.load()
+        async let m: Void = ai.load()
+        _ = await (s, a, m)
+    }
+
     private func offline(_ problem: String) -> some View {
         Card {
             let stacked = typeSize.isAccessibilitySize
             let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             layout {
-                InfoRow(icon: status.keyRefused ? "key" : "wifi.slash", title: problem, emphasized: true,
-                        detail: status.keyRefused ? "Check the key in Settings." : "Trying again automatically.") {}
+                InfoRow(icon: status.keyRefused ? "key" : status.answerUnreadable ? "exclamationmark.triangle" : "wifi.slash",
+                        title: problem, emphasized: true,
+                        detail: status.keyRefused ? "Check the key in Settings." : status.answerUnreadable ? "" : "Trying again automatically.") {}
                 Group {
                     if status.keyRefused {
                         Button("Settings") { showingSettings = true }
@@ -165,6 +178,7 @@ struct HomeView: View {
                             InfoRow(icon: "ellipsis", title: "Show \(problems.count - limit) more", detail: "") {}
                         }
                         .buttonStyle(PressableStyle())
+                        .hoverEffect()
                     }
                 }
             }
@@ -180,6 +194,7 @@ struct HomeView: View {
                                     title: note.title, detail: note.detail) { Chevron() }
                         }
                         .buttonStyle(PressableStyle())
+                        .hoverEffect()
                     }
                 }
             }
@@ -222,7 +237,13 @@ struct HomeView: View {
 
     private var columns: [GridItem] {
         // two columns cut words in half at accessibility sizes
-        Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2)
+        if typeSize.isAccessibilitySize {
+            return [GridItem(.flexible(), spacing: 10)]
+        }
+        if horizontalSizeClass == .regular {
+            return [GridItem(.adaptive(minimum: 170), spacing: 10)]
+        }
+        return Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
     }
 
     // MARK: Overview
@@ -251,6 +272,7 @@ struct HomeView: View {
             InfoRow(icon: icon, area: area, title: name, detail: detail) { Chevron() }
         }
         .buttonStyle(PressableStyle())
+        .hoverEffect()
     }
 
     private func servicesText(_ current: Status) -> String {
@@ -335,6 +357,7 @@ private struct ProblemRow: View {
                 }
             }
             .buttonStyle(PressableStyle())
+            .hoverEffect()
             .accessibilityLabel("\(finding.level == .broken ? "Broken" : "Warning"): \(finding.title). \(finding.detail)")
             if let name = finding.restart {
                 RestartButton(name: name, store: services)
@@ -371,7 +394,8 @@ private struct ActionTile: View {
             .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
         }
         .buttonStyle(PressableStyle())
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: 22))
+        .contentShape([.hoverEffect, .contextMenuPreview], .rect(cornerRadius: 22))
+        .hoverEffect()
         .contextMenu { ActionMenu(action: action, store: store) }
     }
 

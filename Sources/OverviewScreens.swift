@@ -61,6 +61,8 @@ struct BackupRow: View {
     let stale: Bool
 
     @ScaledMetric(relativeTo: .body) private var symbolWidth: CGFloat = 22
+    @State private var copied = 0
+    @State private var showCopied = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -76,11 +78,23 @@ struct BackupRow: View {
                         .font(.subheadline)
                         .foregroundStyle(.orange)
                 }
+                if showCopied {
+                    Text("Snapshot copied").font(.subheadline).foregroundStyle(.secondary)
+                }
             }
         }
+        .sensoryFeedback(.success, trigger: copied)
         .contextMenu {
             if let id = run.snapshotId {
-                Button("Copy snapshot \(id)", systemImage: "doc.on.doc") { UIPasteboard.general.string = id }
+                Button("Copy snapshot \(id)", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = id
+                    copied += 1
+                    withAnimation { showCopied = true }
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        withAnimation { showCopied = false }
+                    }
+                }
             }
         }
     }
@@ -100,6 +114,7 @@ fileprivate struct BackupSymbol: View {
         case .partial: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Incomplete")
         case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Failed")
         case .running: ProgressView()
+        case .unknown: Image(systemName: "questionmark.circle").foregroundStyle(.secondary).accessibilityLabel("Unknown")
         }
     }
 }
@@ -118,7 +133,7 @@ struct ServerView: View {
                 Section {
                     if system.memTotal > 0 {
                         Meter(label: "Memory", fraction: system.memFraction,
-                              value: "\(ByteText.file(system.memUsed)) of \(ByteText.file(system.memTotal))", warnAt: 0.95, criticalAt: 1.01)
+                              value: "\(ByteText.memory(system.memUsed)) of \(ByteText.memory(system.memTotal))", warnAt: 0.95, criticalAt: 1.01)
                     }
                     LabeledContent("Load", value: String(format: "%.2f now, %.2f over 5 min", system.load1, system.load5))
                 }

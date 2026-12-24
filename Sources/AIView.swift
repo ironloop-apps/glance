@@ -52,6 +52,7 @@ struct AIView: View {
         .navigationTitle("AI")
         .navigationSubtitle("Answers for every app at home")
         .refreshable { await store.load() }
+        .refreshShortcut { await store.load() }
         .autoRefresh(every: .seconds(60)) { await store.load() }
         .sensoryFeedback(.success, trigger: store.switched)
         .sensoryFeedback(.error, trigger: store.refused)
@@ -143,15 +144,16 @@ private struct AIChoiceCard: View {
                 ProgressView()
             }
         } else if choice.available {
-            Button(store.refusals[choice.id] == nil ? "Use" : "Try again") { store.use(choice) }
+            let retried = store.refusals[choice.id] != nil || store.unconfirmed.contains(choice.id)
+            Button(retried ? "Try again" : "Use") { store.use(choice) }
                 .fontWeight(.semibold)
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .disabled(store.switching != nil)
-                .accessibilityLabel(store.refusals[choice.id] == nil ? "Use \(choice.label)" : "Try again with \(choice.label)")
+                .accessibilityLabel(retried ? "Try again with \(choice.label)" : "Use \(choice.label)")
                 // Voice Control: what is written on it works too
-                .accessibilityInputLabels(store.refusals[choice.id] == nil
-                    ? ["Use \(choice.label)", "Use"] : ["Try again", "Try again with \(choice.label)"])
+                .accessibilityInputLabels(retried
+                    ? ["Try again", "Try again with \(choice.label)"] : ["Use \(choice.label)", "Use"])
         } else {
             Text("Not available").font(.subheadline).foregroundStyle(.secondary)
         }
@@ -172,6 +174,10 @@ private struct AIChoiceCard: View {
             Text("Not switched. \(refusal) \(keepsAnswering) is still answering.")
                 .font(.subheadline)
                 .foregroundStyle(.red)
+        } else if !inUse, store.unconfirmed.contains(choice.id) {
+            Text("Couldn't confirm the switch. Refresh to check which AI is in use.")
+                .font(.subheadline)
+                .foregroundStyle(.orange)
         }
         if !choice.available {
             if let detail = choice.detail, !detail.isEmpty {

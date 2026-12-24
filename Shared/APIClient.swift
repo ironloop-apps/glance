@@ -8,16 +8,19 @@ enum APIError: LocalizedError {
     case unauthorized
     /// A status code, with the server's own words when it gave any.
     case server(Int, String? = nil)
-    case transport(String)
+    case transport(String, URLError.Code? = nil)
+    case unreadable
 
     var errorDescription: String? {
         switch self {
         case .notConfigured: "No server configured"
         case .unauthorized: "API key rejected"
         case .server(_, let words?): words
+        case .server(413, nil): "Too large for the server to accept."
         case .server(502, nil), .server(503, nil), .server(504, nil): "The server is not answering."
         case .server(let code, nil): "The server answered with an error (\(code))."
-        case .transport(let message): message
+        case .transport(let message, _): message
+        case .unreadable: "The server's answer wasn't understood. Glance may need an update."
         }
     }
 }
@@ -46,7 +49,7 @@ struct APIClient {
     func run(action id: String) async throws -> Job {
         let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         let data = try await send(path: "/api/v1/actions/\(encoded)", method: "POST")
-        return try Self.decoder.decode(Job.self, from: data)
+        return try Self.decode(Job.self, from: data)
     }
 
     func job(id: String) async throws -> Job {
@@ -82,7 +85,7 @@ struct APIClient {
         encoder.outputFormatting = .withoutEscapingSlashes
         let data = try await send(path: "/api/v1/capture/\(encoded)", method: "POST",
                                   body: try encoder.encode(body))
-        return try Self.decoder.decode(CaptureResult.self, from: data)
+        return try Self.decode(CaptureResult.self, from: data)
     }
 
     func sideloadApps() async throws -> [SideloadApp] {
@@ -100,7 +103,7 @@ struct APIClient {
         var path = "/api/apps/\(encoded)/refresh"
         if let select { path += "?select=" + (select.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "+&="))) ?? select) }
         let data = try await send(path: path, method: "POST")
-        return try Self.decoder.decode(SideloadJob.self, from: data)
+        return try Self.decode(SideloadJob.self, from: data)
     }
 
     func sideloadJob(id: String) async throws -> SideloadJob {
@@ -135,7 +138,7 @@ struct APIClient {
         }
         let body = try JSONEncoder().encode(Body(tmdbId: tmdbId, mediaType: mediaType))
         let data = try await send(path: "/api/v1/watch-next/request", method: "POST", body: body)
-        return try Self.decoder.decode(WatchRequestResult.self, from: data)
+        return try Self.decode(WatchRequestResult.self, from: data)
     }
 
     /// Raw bytes of an authenticated API path, such as a library poster.
@@ -162,12 +165,20 @@ struct APIClient {
     func useAI(provider: String) async throws -> AIStatus {
         let body = try JSONEncoder().encode(["provider": provider])
         let data = try await send(path: "/api/v1/ai/provider", method: "POST", body: body, timeout: 125)
-        return try Self.decoder.decode(AIStatus.self, from: data)
+        return try Self.decode(AIStatus.self, from: data)
     }
 
     private func get<T: Decodable>(_ path: String) async throws -> T {
         let data = try await send(path: path, method: "GET")
-        return try Self.decoder.decode(T.self, from: data)
+        return try Self.decode(T.self, from: data)
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch is DecodingError {
+            throw APIError.unreadable
+        }
     }
 
     @discardableResult
@@ -188,7 +199,7 @@ struct APIClient {
         var words = String(decoding: body.prefix(2_000), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if let reason = try? decoder.decode(Reason.self, from: body) {
             words = reason.error ?? reason.detail ?? ""
-        } else if words.hasPrefix("<") || words.hasPrefix("{") || words.count > 300 {
+        } else if words.hasPrefix("<") || words.hasPrefix("{") || words.count > 300 || words.hasPrefix("\(code) ") {
             words = ""
         }
         return .server(code, words.isEmpty ? nil : (words.prefix(1).uppercased() + words.dropFirst()).asSentence)
@@ -217,7 +228,9 @@ struct APIClient {
             // Preserve cancellation: wrapping it in APIError would erase the type
             // and make a restarted task look like a server failure.
             if isCancellation(error) { throw CancellationError() }
-            throw APIError.transport(error.localizedDescription)
+            // Tests throw APIError directly from `stand`; keep its status or URLError.Code.
+            if let error = error as? APIError { throw error }
+            throw APIError.transport(error.localizedDescription, (error as? URLError)?.code)
         }
     }
 
@@ -261,4 +274,24 @@ extension Date {
     }()
 
     static let iso8601Plain = ISO8601DateFormatter()
+}
+
+extension URLError.Code {
+    /// Errors where the request never left the device.
+    var isOffline: Bool {
+        switch self {
+        case .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+            return true
+        #if !os(Linux)
+        case .dataNotAllowed, .internationalRoamingOff:
+            return true
+        #endif
+        default:
+            return false
+        }
+    }
+
+    var isLostOrTimedOut: Bool {
+        self == .networkConnectionLost || self == .timedOut
+    }
 }

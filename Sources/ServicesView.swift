@@ -10,6 +10,9 @@ final class ServicesStore {
 
     private(set) var state: State = .loading
     private(set) var restarting: Set<String> = []
+    /// When each service was last restarted, so Home doesn't offer Restart again
+    /// before the event stream catches up.
+    private(set) var restartedAt: [String: Date] = [:]
     var lastError: String?
     private(set) var errorTitle = "Restart failed"
     /// Why the list on screen is not the latest, after more than one miss.
@@ -53,16 +56,28 @@ final class ServicesStore {
         }
     }
 
+    func recentlyRestarted(_ name: String, now: Date = Date()) -> Bool {
+        restartedAt[name].map { now.timeIntervalSince($0) < 90 } ?? false
+    }
+
     /// Fires the restart and returns at once; the row shows it in flight and the
     /// next poll reflects the real state.
     @MainActor
     func restart(_ name: String) {
-        guard !restarting.contains(name) else { return }
+        guard !restarting.contains(name), !recentlyRestarted(name) else { return }
         restarting.insert(name)
         Task {
             do {
                 try await server.client.restart(service: name)
-            } catch APIError.transport {
+                let when = Date()
+                restartedAt[name] = when
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(90))
+                    if self?.restartedAt[name] == when {
+                        self?.restartedAt.removeValue(forKey: name)
+                    }
+                }
+            } catch APIError.transport(_, let code) where code?.isLostOrTimedOut == true {
                 // restarting what carries the connection drops the answer, not the restart
                 errorTitle = "No answer to the restart"
                 lastError = "The connection dropped before the server answered. \(name) may have restarted; its state here will tell."
@@ -81,6 +96,7 @@ struct ServicesView: View {
     let store: ServicesStore
     let uptime: Uptime?
     @State private var query = ""
+    @State private var searching = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -102,8 +118,10 @@ struct ServicesView: View {
         }
         .readableList()
         .navigationTitle("Services")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search services")
+        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search services")
         .refreshable { await store.load() }
+        .refreshShortcut { await store.load() }
+        .searchShortcut($searching)
         .autoRefresh(every: .seconds(15)) { await store.load() }
     }
 
@@ -202,10 +220,16 @@ struct RestartButton: View {
     let store: ServicesStore
 
     @State private var confirming = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if store.restarting.contains(name) {
             ProgressView()
+        } else if store.recentlyRestarted(name) {
+            Text("Restarted, waiting for it to report")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
         } else {
             // the height is inside the button, or a near miss would press what is behind it
             Button { confirming = true } label: { Text("Restart").frame(minHeight: 30) }
@@ -297,6 +321,7 @@ struct ServiceScreen: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await store.load() }
+        .refreshShortcut { await store.load() }
         .autoRefresh(every: .seconds(15)) { await store.load() }
     }
 }
