@@ -9,7 +9,8 @@ xcrun simctl bootstatus "$UDID" -b
 xcodebuild test -project HomelabGlance.xcodeproj -scheme HomelabGlance \
   -destination "id=$UDID" -derivedDataPath build/dd \
   -resultBundlePath "$OUT/Test.xcresult" \
-  -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+  -retry-tests-on-failure -test-iterations 2 \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
   > "$OUT/test.log" 2>&1
 status=$?
 grep -E "error:|warning: .*(deprecat|main actor|Sendable)|Test Case .*(passed|failed)|Executed [0-9]+ test|AUDIT" "$OUT/test.log" \

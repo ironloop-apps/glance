@@ -269,9 +269,7 @@ final class EveryButtonTests: XCTestCase {
         snap("bar-finished")
         back()
         see("Finished")
-        // not the bar, which says the same for a few seconds
-        button("Run backup now, Finished", contains: true).press(forDuration: 1.2)
-        button("Show last run").tap()
+        button("Run backup now, Finished", contains: true).tap() // the recent run, not its group
         see("all done")
         snap("run-from-list")
     }
@@ -307,7 +305,10 @@ final class EveryButtonTests: XCTestCase {
         let tile = button("Restart player", contains: true)
         snap("home-pinned")
         tile.press(forDuration: 1.2)
-        button("Remove from Home").tap()
+        // the iPad keeps the other tab's row around, with a swipe button of the same name
+        let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove from Home"))
+        XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertNotNil(remove.allElementsBoundByIndex.last(where: \.isHittable)?.tap())
         XCTAssertTrue(any("Restart player").waitForNonExistence(timeout: 5))
     }
 
