@@ -127,7 +127,7 @@ private struct AIChoiceCard: View {
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .disabled(store.switching != nil)
-                .accessibilityLabel("Use \(choice.label)")
+                .accessibilityLabel(store.refusals[choice.id] == nil ? "Use \(choice.label)" : "Try again with \(choice.label)")
         } else {
             Text("Not available").font(.subheadline).foregroundStyle(.secondary)
         }

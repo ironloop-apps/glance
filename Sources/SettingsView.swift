@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     let settings: AppSettings
+    /// Something typed here isn't applied yet.
+    @Binding var edited: Bool
     @Environment(\.dismiss) private var dismiss
 
     // Typed here and applied by Done, so half an address never gets the key.
@@ -14,8 +16,9 @@ struct SettingsView: View {
     @State private var testing = false
     @State private var notKept = false
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, edited: Binding<Bool>) {
         self.settings = settings
+        _edited = edited
         _baseURL = State(initialValue: settings.baseURL)
         _apiKey = State(initialValue: settings.apiKey)
         _sideloadURL = State(initialValue: settings.sideloadURL)
@@ -81,6 +84,8 @@ struct SettingsView: View {
             .onChange(of: apiKey) { testResult = nil }
             // a swipe would drop what was typed without a word
             .interactiveDismissDisabled(draft != settings.connection)
+            .onChange(of: draft != settings.connection, initial: true) { _, changed in edited = changed }
+            .onDisappear { edited = false }
             .alert("The key wasn't kept", isPresented: $notKept) {
                 Button("OK", role: .cancel) { dismiss() }
             } message: {

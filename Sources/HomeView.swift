@@ -8,6 +8,7 @@ struct HomeView: View {
     let actions: ActionsStore
     let ai: AIStore
     @Binding var showingSettings: Bool
+    @Binding var settingsEdited: Bool
     let open: (HomePlace) -> Void
     let openAI: () -> Void
     let settingsClosed: () -> Void
@@ -27,7 +28,7 @@ struct HomeView: View {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
                 }
             }
-            .sheet(isPresented: $showingSettings, onDismiss: settingsClosed) { SettingsView(settings: settings) }
+            .sheet(isPresented: $showingSettings, onDismiss: settingsClosed) { SettingsView(settings: settings, edited: $settingsEdited) }
             .navigationDestination(for: HomePlace.self) { place in
                 destination(place)
             }
@@ -45,7 +46,8 @@ struct HomeView: View {
     private var title: String {
         guard connected else { return "Glance" }
         guard status.status != nil, status.fresh else {
-            return status.problem == nil ? "Checking" : "Can't reach home"
+            if status.problem == nil { return "Checking" }
+            return status.keyRefused ? "Key not accepted" : "Can't reach home"
         }
         let problems = findings.count { $0.level != .note }
         switch problems {
@@ -101,12 +103,17 @@ struct HomeView: View {
             }
         } else if let problem = status.problem {
             ContentUnavailableView {
-                Label("No answer from the server", systemImage: "wifi.slash")
+                Label(status.keyRefused ? "The server refused the key" : "No answer from the server",
+                      systemImage: status.keyRefused ? "key" : "wifi.slash")
             } description: {
                 Text(problem)
             } actions: {
-                RetryButton { await status.load() }.buttonStyle(.borderedProminent)
-                Button("Settings") { showingSettings = true }
+                if status.keyRefused {
+                    Button("Settings") { showingSettings = true }.buttonStyle(.borderedProminent)
+                } else {
+                    RetryButton { await status.load() }.buttonStyle(.borderedProminent)
+                    Button("Settings") { showingSettings = true }
+                }
             }
         } else {
             ProgressView().controlSize(.large)
@@ -118,8 +125,15 @@ struct HomeView: View {
             let stacked = typeSize.isAccessibilitySize
             let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             layout {
-                InfoRow(icon: "wifi.slash", title: problem, emphasized: true, detail: "Trying again automatically.") {}
-                RetryButton { await status.load() }
+                InfoRow(icon: status.keyRefused ? "key" : "wifi.slash", title: problem, emphasized: true,
+                        detail: status.keyRefused ? "Check the key in Settings." : "Trying again automatically.") {}
+                Group {
+                    if status.keyRefused {
+                        Button("Settings") { showingSettings = true }
+                    } else {
+                        RetryButton { await status.load() }
+                    }
+                }
                     .fontWeight(.semibold)
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)

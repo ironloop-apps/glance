@@ -40,14 +40,15 @@ struct RootView: View {
     @State private var linked: HomelabAction?
     @State private var unknownLink: String?
     @State private var showingRestartError = false
+    @State private var settingsEdited = false
 
     var body: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: AppTab.home) {
                 NavigationStack(path: $homePath) {
                     HomeView(status: status, services: services, actions: actions, ai: ai,
-                             showingSettings: $showingSettings,
-                             open: { homePath.append($0) },
+                             showingSettings: $showingSettings, settingsEdited: $settingsEdited,
+                             open: { if homePath.last != $0 { homePath.append($0) } },
                              openAI: { tab = .ai },
                              settingsClosed: settingsClosed)
                 }
@@ -125,6 +126,8 @@ struct RootView: View {
 
     @MainActor
     private func follow(_ route: Route) async {
+        // a link must not throw away what is being typed
+        if showingSettings, settingsEdited { return }
         let covered = self.covered
         showingSettings = false
         actions.shown = nil

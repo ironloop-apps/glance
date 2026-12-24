@@ -8,6 +8,8 @@ final class StatusStore {
     private(set) var fresh = false
     /// Why the status is missing or old.
     private(set) var problem: String?
+    /// The server answered but refused the key: trying again can't help.
+    private(set) var keyRefused = false
 
     private var failures = 0
     private var savedAt: Date?
@@ -88,12 +90,14 @@ final class StatusStore {
             guard !fresh || failures >= 2 else { return }
             fresh = false
             problem = error.localizedDescription
+            if case APIError.unauthorized = error { keyRefused = true } else { keyRefused = false }
         }
     }
 
     @MainActor
     private func accept(_ new: Status, raw: Data) {
         problem = nil
+        keyRefused = false
         failures = 0
         // a slow answer to a question can arrive after newer news from the stream
         if fresh, let status, new.generatedAt < status.generatedAt { return }

@@ -219,6 +219,7 @@ private func facts(year: Int, series: Bool) -> String {
 /// One answer for tonight, then the shelves for when it is not the right one.
 struct WatchNextView: View {
     @Bindable var store: WatchNextStore
+    @State private var showingError = false
 
     var body: some View {
         Group {
@@ -259,14 +260,22 @@ struct WatchNextView: View {
         .autoRefresh(every: .seconds(120)) { await store.load() }
         .sheet(item: $store.detail) { WatchDetailSheet(detail: $0, store: store) }
         .sensoryFeedback(.selection, trigger: store.turn)
-        .alert("Something went wrong", isPresented: Binding(
-            get: { store.actionError != nil },
-            set: { if !$0 { store.actionError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(store.actionError ?? "")
+        // an alert can't appear over the details, nor while they are leaving, and would be lost
+        .task(id: PendingError(text: store.actionError, covered: store.detail != nil)) {
+            guard store.actionError != nil, store.detail == nil else { return }
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled { showingError = true }
         }
+        .alert("Something went wrong", isPresented: $showingError, presenting: store.actionError) { _ in
+            Button("OK", role: .cancel) { store.actionError = nil }
+        } message: { error in
+            Text(error)
+        }
+    }
+
+    private struct PendingError: Equatable {
+        let text: String?
+        let covered: Bool
     }
 
     private func content(_ data: WatchNext) -> some View {

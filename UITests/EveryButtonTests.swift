@@ -378,6 +378,16 @@ final class EveryButtonTests: XCTestCase {
         see("Second Shift is back in the list.")
         snap("watch-refused")
         app.alerts.buttons["OK"].tap()
+        gone("Second Shift is back in the list.")
+        // refused from its details: the alert has to wait for the sheet to leave
+        for _ in 0..<4 where !any("Night-time drama.").exists { button("Another").tap(); sleep(1) }
+        button("Details").tap()
+        see("Close")
+        app.navigationBars.buttons["More"].firstMatch.tap()
+        button("Not interested").tap()
+        see("Second Shift is back in the list.")
+        app.alerts.buttons["OK"].tap()
+        gone("Second Shift is back in the list.")
         button("Glasshouse", contains: true).tap()
         sleep(1)
         snap("watch-detail")
