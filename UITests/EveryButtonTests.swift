@@ -381,8 +381,10 @@ final class EveryButtonTests: XCTestCase {
         gone("Second Shift is back in the list.")
         // refused from its details: the alert has to wait for the sheet to leave
         for _ in 0..<4 where !any("Night-time drama.").exists { button("Another").tap(); sleep(1) }
+        button("More").tap()
         button("Details").tap()
         see("Close")
+        sleep(1)
         app.navigationBars.buttons["More"].firstMatch.tap()
         button("Not interested").tap()
         see("Second Shift is back in the list.")
