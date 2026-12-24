@@ -135,13 +135,16 @@ struct AppsView: View {
 
     private func row(_ app: SideloadApp) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(app.name).font(.headline)
-                Text(state(of: app)).font(.subheadline).foregroundStyle(.secondary)
-                if let outcome = store.outcomes[app.id] {
-                    Text(outcome.text)
-                        .font(.subheadline)
-                        .foregroundStyle(outcome.failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            HStack(alignment: .top, spacing: 12) {
+                AreaIcon(symbol: "app.fill", color: AreaColor.pick(app.id))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.name).font(.headline)
+                    Text(state(of: app)).font(.subheadline).foregroundStyle(.secondary)
+                    if let outcome = store.outcomes[app.id] {
+                        Text(outcome.text)
+                            .font(.subheadline)
+                            .foregroundStyle(outcome.failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    }
                 }
             }
             if store.updating.contains(app.id) {

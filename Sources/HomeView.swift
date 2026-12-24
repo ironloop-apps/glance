@@ -175,7 +175,8 @@ struct HomeView: View {
                     ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
                         if index > 0 { rowDivider }
                         Button { go(note.target) } label: {
-                            InfoRow(icon: note.target == .ai ? "sparkles" : "creditcard",
+                            InfoRow(icon: note.target == .ai ? "sparkles" : "creditcard.fill",
+                                    area: note.target == .ai ? AreaColor.ai : AreaColor.renewals,
                                     title: note.title, detail: note.detail) { Chevron() }
                         }
                         .buttonStyle(PressableStyle())
@@ -231,23 +232,23 @@ struct HomeView: View {
             SectionTitle("Overview")
             Card {
                 VStack(spacing: 0) {
-                    place(.services, "shippingbox", "Services", servicesText(current))
+                    place(.services, "shippingbox.fill", AreaColor.services, "Services", servicesText(current))
                     rowDivider
-                    place(.backups, "externaldrive", "Backups", backupsText(current.backup))
+                    place(.backups, "externaldrive.fill", AreaColor.backups, "Backups", backupsText(current.backup))
                     rowDivider
-                    place(.server, "cpu", "Server", serverText(current))
+                    place(.server, "cpu.fill", AreaColor.server, "Server", serverText(current))
                     if let renewals = current.renewals {
                         rowDivider
-                        place(.renewals, "creditcard", "Renewals", renewalsText(renewals))
+                        place(.renewals, "creditcard.fill", AreaColor.renewals, "Renewals", renewalsText(renewals))
                     }
                 }
             }
         }
     }
 
-    private func place(_ place: HomePlace, _ icon: String, _ name: String, _ detail: String) -> some View {
+    private func place(_ place: HomePlace, _ icon: String, _ area: Color, _ name: String, _ detail: String) -> some View {
         Button { open(place) } label: {
-            InfoRow(icon: icon, title: name, detail: detail) { Chevron() }
+            InfoRow(icon: icon, area: area, title: name, detail: detail) { Chevron() }
         }
         .buttonStyle(PressableStyle())
     }
@@ -355,8 +356,7 @@ private struct ActionTile: View {
         RunButton(action: action, store: store, showOutput: action.kind == "command" && !action.needsConfirmation) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Image(systemName: action.symbol).font(.title3).foregroundStyle(.tint)
-                        .accessibilityHidden(true)
+                    AreaIcon(symbol: action.symbol, color: action.color)
                     Spacer()
                     indicator
                 }

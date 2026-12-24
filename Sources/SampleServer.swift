@@ -18,6 +18,7 @@ actor SampleServer {
     private var ai = SampleData.object(SampleData.aiJSON)
     private var watch = SampleData.object(SampleData.watchNextJSON)
     private var picksDone: Date?
+    private var filterPaused = false
     private var signing: [String: Date] = [:]
 
     init() {
@@ -50,7 +51,7 @@ actor SampleServer {
             if parts[3] == "library" { return text(502, "docker: no answer within 10s") }
             broken.remove(parts[3])
             return (Data(), 204)
-        case ("GET", "/api/v1/actions"): return json(SampleData.object(SampleData.actionsJSON))
+        case ("GET", "/api/v1/actions"): return json(["actions": actions()])
         case ("POST", _) where path.hasPrefix("/api/v1/actions/"): return try await run(parts[3])
         case ("GET", "/api/v1/jobs"):
             settle()
@@ -135,6 +136,14 @@ actor SampleServer {
         return out
     }
 
+    private func actions() -> [Object] {
+        (SampleData.object(SampleData.actionsJSON)["actions"] as? [Object] ?? []).map { action in
+            let id = action["id"] as? String ?? ""
+            guard id.hasPrefix("filter-") else { return action }
+            return action.merging(["available": id == "filter-resume" ? filterPaused : !filterPaused]) { $1 }
+        }
+    }
+
     private func services() -> [Object] {
         (SampleData.object(SampleData.servicesJSON)["services"] as? [Object] ?? []).map { service in
             guard service["name"] as? String == "scraper", !broken.contains("scraper") else { return service }
@@ -165,6 +174,7 @@ actor SampleServer {
                 jobs[i]["state"] = end.ok ? "succeeded" : "failed"
                 if !end.ok { jobs[i]["error"] = "exit status 1: the offsite copy stopped after 3 tries because the connection was refused, so only the nas has this week's data; run it again once offsite answers" }
                 jobs[i]["exit_code"] = end.ok ? 0 : 1
+                if let action = jobs[i]["action"] as? String, action.hasPrefix("filter-") { filterPaused = action != "filter-resume" }
                 jobs[i]["ended_at"] = Date.iso8601Plain.string(from: end.at)
             }
             jobs[i]["tail"] = tail

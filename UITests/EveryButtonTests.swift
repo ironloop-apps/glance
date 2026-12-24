@@ -161,12 +161,15 @@ final class EveryButtonTests: XCTestCase {
 
     func testQuickAction() {
         launch("healthy")
-        button("Resume filtering", contains: true).tap()
+        gone("Resume filtering")
+        button("Pause filtering 5 min", contains: true).tap()
         sleep(1)
         snap("home-running")
         see("finished", 12)
+        // paused now, so the button is the way back
+        button("Resume filtering", contains: true).tap()
         snap("home-finished")
-        see("Resume filtering").firstMatch.tap()
+        XCTAssertTrue(button("Pause filtering 5 min", contains: true).waitForExistence(timeout: 12))
     }
 
     func testOffline() {
@@ -203,7 +206,7 @@ final class EveryButtonTests: XCTestCase {
         snap("settings")
         button("Done").tap()
         title("2 problems")
-        see("Resume filtering", 5)
+        see("Pause filtering 5 min", 5)
         tab("AI")
         see("Gemini")
     }
@@ -420,7 +423,7 @@ final class EveryButtonTests: XCTestCase {
     func testSwitchAI() {
         launch("healthy")
         tab("AI")
-        see("Oracle")
+        see("Local")
         sleep(1)
         snap("ai")
         button("Use Claude").tap()
@@ -430,7 +433,7 @@ final class EveryButtonTests: XCTestCase {
         see("Not switched. The test question timed out.", 12)
         snap("ai-refused")
         button("Use Gemini").tap()
-        XCTAssertTrue(app.buttons["Use Oracle"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["Use Local"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.buttons["Use Gemini"].waitForNonExistence(timeout: 5))
         gone("Not switched")
         snap("ai-switched")
@@ -477,7 +480,7 @@ final class EveryButtonTests: XCTestCase {
         sleep(1)
         snap("watch-\(suffix)")
         tab("AI")
-        see("Oracle")
+        see("Local")
         sleep(1)
         snap("ai-\(suffix)")
     }

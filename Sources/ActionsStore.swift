@@ -106,7 +106,7 @@ final class ActionsStore {
     private func hasOwnTab(_ action: HomelabAction) -> Bool { action.id.hasPrefix("ai-") }
 
     /// What the Actions tab lists.
-    var listed: [HomelabAction] { actions.filter { !hasOwnTab($0) } }
+    var listed: [HomelabAction] { actions.filter { !hasOwnTab($0) && $0.isAvailable } }
 
     /// Server order decides both the group order and the order inside one.
     var groups: [ActionGroup] {
@@ -124,16 +124,19 @@ final class ActionsStore {
         actions.filter { ($0.group ?? "").localizedCaseInsensitiveContains("backup") }
     }
 
-    var pinned: [HomelabAction] {
+    /// What Home shows of them now.
+    var pinned: [HomelabAction] { allPinned.filter(\.isAvailable) }
+
+    private var allPinned: [HomelabAction] {
         guard let pinnedIDs else { return actions.filter { $0.quick ?? false } }
         return pinnedIDs.compactMap { id in actions.first { $0.id == id } }
     }
 
-    func isPinned(_ id: String) -> Bool { pinned.contains { $0.id == id } }
+    func isPinned(_ id: String) -> Bool { allPinned.contains { $0.id == id } }
 
     func togglePin(_ id: String) {
         // keep pins of actions that are missing right now, e.g. from an old server
-        var ids = pinnedIDs ?? pinned.map(\.id)
+        var ids = pinnedIDs ?? allPinned.map(\.id)
         if let index = ids.firstIndex(of: id) { ids.remove(at: index) } else { ids.append(id) }
         pinnedIDs = ids
     }
@@ -151,7 +154,10 @@ final class ActionsStore {
     func load() async {
         guard server.isConfigured else { return }
         do {
+            let before = Set(actions.filter { !$0.isAvailable }.map(\.id))
             actions = try await server.client.actions().actions
+            // back on offer: a check mark from last time would read as "is on"
+            for action in actions where action.isAvailable && before.contains(action.id) { results[action.id] = nil }
             loaded = true
             loadError = nil
         } catch {
@@ -237,7 +243,8 @@ final class ActionsStore {
                 errors[job.action] = "Lost contact with the server. The run may still be going."
             }
         }
-        await loadRecent()
+        // what can be run may have changed, e.g. pausing makes room for resuming
+        await load()
     }
 
     /// Polls until the job ends. A dropped connection is not a failed job, so a

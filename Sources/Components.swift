@@ -105,10 +105,57 @@ struct LoadFailure: View {
     }
 }
 
+/// A white symbol on a coloured tile, as in Apple's Settings: each area has its own colour
+/// everywhere. Orange and red are left for warnings and failures.
+struct AreaIcon: View {
+    let symbol: String
+    let color: Color
+
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 30
+
+    var body: some View {
+        let size = min(side, 44)
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(color.gradient, in: .rect(cornerRadius: size * 0.27))
+            .accessibilityHidden(true)
+    }
+}
+
+enum AreaColor {
+    static let services = Color.blue
+    static let backups = Color.green
+    static let server = Color.indigo
+    static let renewals = Color.pink
+    static let ai = Color.purple
+    static let apps = Color.cyan
+
+    /// From a group's or an action's own words, since the server sends no colours.
+    static func of(_ text: String) -> Color {
+        let text = text.lowercased()
+        let rules: [(String, Color)] = [
+            ("backup", backups), ("back up", backups), ("filter", server), ("dns", server), ("adguard", server),
+            ("media", ai), ("recommend", ai), ("restart", renewals), ("check", .teal), ("update", services),
+            ("app", apps), ("maint", .brown), ("wake", .mint),
+        ]
+        return rules.first { text.contains($0.0) }?.1 ?? services
+    }
+
+    /// Always the same one for the same name.
+    static func pick(_ name: String) -> Color {
+        let all: [Color] = [.blue, .purple, .pink, .teal, .indigo, .green, .brown]
+        return all[name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % all.count]
+    }
+}
+
 /// Icon, title, detail and something on the trailing edge.
 struct InfoRow<Trailing: View>: View {
     let icon: String
     var iconStyle: AnyShapeStyle = AnyShapeStyle(.secondary)
+    /// The area this row belongs to; its icon then sits on a tile of that colour.
+    var area: Color?
     let title: String
     var emphasized = false
     let detail: String
@@ -118,11 +165,15 @@ struct InfoRow<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 13) {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(iconStyle)
-                .frame(width: min(iconWidth, 44))
-                .accessibilityHidden(true)
+            if let area {
+                AreaIcon(symbol: icon, color: area)
+            } else {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundStyle(iconStyle)
+                    .frame(width: min(iconWidth, 44))
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .fontWeight(emphasized ? .semibold : .regular)
@@ -170,12 +221,12 @@ struct EdgePair: View {
     }
 }
 
-/// A labelled bar. Quiet until it is nearly full, since colour means "look here".
+/// A labelled bar in its area's colour, until it is nearly full: then it warns.
 struct Meter: View {
     let label: String
     let fraction: Double
     let value: String
-    var tint: Color = Color(.systemGray)
+    var tint: Color = AreaColor.server
     var warnAt = 0.9
     var criticalAt = 0.97
 
@@ -201,24 +252,30 @@ extension HomelabAction {
         let text = (id + " " + label).lowercased()
         let rules: [(String, String)] = [
             ("pause", "pause.fill"), ("resume", "play.fill"), ("wake", "power"),
-            ("backup", "externaldrive"), ("back up", "externaldrive"),
-            ("restart", "arrow.clockwise"), ("build", "hammer"), ("clean", "trash"),
-            ("disk", "internaldrive"), ("sync", "arrow.triangle.2.circlepath"),
-            ("refresh", "arrow.triangle.2.circlepath"), ("update", "arrow.down.circle"),
-            ("security", "lock.shield"), ("check", "stethoscope"), ("down", "stethoscope"),
+            ("backup", "externaldrive.fill"), ("back up", "externaldrive.fill"),
+            ("restart", "arrow.clockwise"), ("build", "hammer.fill"), ("clean", "trash.fill"),
+            ("disk", "internaldrive.fill"), ("sync", "arrow.triangle.2.circlepath"),
+            ("refresh", "arrow.triangle.2.circlepath"), ("update", "arrow.down.circle.fill"),
+            ("security", "lock.shield.fill"), ("check", "stethoscope"), ("down", "stethoscope"),
         ]
-        return rules.first { text.contains($0.0) }?.1 ?? "bolt"
+        return rules.first { text.contains($0.0) }?.1 ?? "bolt.fill"
     }
 }
 
+extension HomelabAction {
+    var color: Color { AreaColor.of((group ?? "") + " " + label) }
+}
+
 extension ActionGroup {
+    var color: Color { isApps ? AreaColor.apps : AreaColor.of(name) }
+
     var symbol: String {
         let text = name.lowercased()
         let rules: [(String, String)] = [
-            ("restart", "arrow.clockwise"), ("check", "stethoscope"), ("backup", "externaldrive"),
-            ("filter", "shield"), ("dns", "shield"), ("media", "play.rectangle"),
-            ("update", "arrow.down.circle"), ("app", "square.grid.2x2"), ("maint", "wrench.and.screwdriver"),
+            ("restart", "arrow.clockwise"), ("check", "stethoscope"), ("backup", "externaldrive.fill"),
+            ("filter", "shield.fill"), ("dns", "shield.fill"), ("media", "play.rectangle.fill"),
+            ("update", "arrow.down.circle.fill"), ("app", "square.grid.2x2.fill"), ("maint", "wrench.and.screwdriver.fill"),
         ]
-        return rules.first { text.contains($0.0) }?.1 ?? "bolt"
+        return rules.first { text.contains($0.0) }?.1 ?? "bolt.fill"
     }
 }

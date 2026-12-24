@@ -58,6 +58,24 @@ struct AIView: View {
     }
 }
 
+private extension AIChoice {
+    var color: Color {
+        switch id {
+        case "claude": .brown
+        case "gemini": .blue
+        default: AreaColor.ai
+        }
+    }
+
+    var symbol: String {
+        switch id {
+        case "claude": "asterisk"
+        case "gemini": "sparkle"
+        default: "sparkles"
+        }
+    }
+}
+
 private struct AIChoiceCard: View {
     let choice: AIChoice
     let active: AIChoice?
@@ -85,7 +103,7 @@ private struct AIChoiceCard: View {
                     }
                 }
                 messages
-                ForEach(choice.quotas) { QuotaMeter(quota: $0) }
+                ForEach(choice.quotas) { QuotaMeter(quota: $0, tint: choice.color) }
             }
             .padding(18)
         }
@@ -94,9 +112,12 @@ private struct AIChoiceCard: View {
     }
 
     private var name: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(choice.label).font(.title3.bold())
-            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: 12) {
+            AreaIcon(symbol: choice.symbol, color: choice.color)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(choice.label).font(.title3.bold())
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -138,7 +159,7 @@ private struct AIChoiceCard: View {
 
     private var noQuota: String {
         if let detail = choice.detail, !detail.isEmpty { return detail }
-        return choice.id == "oracle" ? "Own server. Free, no limit, weaker answers." : "Quota not reported."
+        return "Quota not reported."
     }
 
     @ViewBuilder
@@ -166,6 +187,7 @@ private struct AIChoiceCard: View {
 
 private struct QuotaMeter: View {
     let quota: AIQuota
+    let tint: Color
 
     private var used: String { "\(Int(quota.usedPercent.rounded()))% used" }
     private var resets: String? {
@@ -175,7 +197,7 @@ private struct QuotaMeter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Meter(label: quota.label, fraction: quota.fraction, value: used, tint: .accentColor, warnAt: 0.85, criticalAt: 1)
+            Meter(label: quota.label, fraction: quota.fraction, value: used, tint: tint, warnAt: 0.85, criticalAt: 1)
             if let resets {
                 Text(resets).font(.subheadline).foregroundStyle(.secondary)
             }

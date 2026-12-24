@@ -96,7 +96,7 @@ fileprivate struct BackupSymbol: View {
 
     var body: some View {
         switch result {
-        case .ok: Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Fine")
+        case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Fine")
         case .partial: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Incomplete")
         case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Failed")
         case .running: ProgressView()
@@ -126,7 +126,7 @@ struct ServerView: View {
                     Section("Storage") {
                         ForEach(system.disks.sorted { $0.mount < $1.mount }) { disk in
                             Meter(label: disk.mount.capitalized, fraction: disk.usedFraction,
-                                  value: "\(ByteText.file(disk.free)) free")
+                                  value: "\(ByteText.file(disk.free)) free", tint: .teal)
                         }
                     }
                 }
@@ -134,9 +134,9 @@ struct ServerView: View {
             ForEach(status?.hosts ?? []) { host in
                 Section {
                     if host.status == "up" {
-                        meter("CPU", host.cpuPercent)
-                        meter("Memory", host.memPercent)
-                        meter("Disk", host.diskPercent)
+                        meter("CPU", host.cpuPercent, .blue)
+                        meter("Memory", host.memPercent, AreaColor.server)
+                        meter("Disk", host.diskPercent, .teal)
                     } else {
                         Label("Not reporting (\(host.status))", systemImage: "xmark.circle.fill").foregroundStyle(.red)
                     }
@@ -153,8 +153,8 @@ struct ServerView: View {
         .navigationSubtitle(status.map { "Up \(DateText.duration($0.system.uptimeS))" } ?? "")
     }
 
-    private func meter(_ label: String, _ percent: Double) -> some View {
-        Meter(label: label, fraction: percent / 100, value: "\(Int(percent.rounded()))%")
+    private func meter(_ label: String, _ percent: Double, _ tint: Color) -> some View {
+        Meter(label: label, fraction: percent / 100, value: "\(Int(percent.rounded()))%", tint: tint)
     }
 
     private func facts(_ host: HostSystem) -> String {

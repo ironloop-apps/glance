@@ -183,7 +183,10 @@ struct HomelabAction: Decodable, Identifiable {
     /// Absent from older servers.
     let group: String?
     let destructive: Bool?
+    /// False while it would do nothing, like resuming a filter that is on.
+    let available: Bool?
 
+    var isAvailable: Bool { available ?? true }
     var needsConfirmation: Bool { confirm ?? false }
     var isDestructive: Bool { destructive ?? false }
 }

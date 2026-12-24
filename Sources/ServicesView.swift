@@ -178,7 +178,11 @@ struct ServicesView: View {
         } else {
             NavigationLink(value: HomePlace.service(service.name)) {
                 layout {
-                    Text(service.name).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 12) {
+                        Circle().fill(.green).frame(width: 9, height: 9).accessibilityHidden(true)
+                        Text(service.name)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if store.restarting.contains(service.name) {
                         ProgressView()
                     } else if service.hasStats {

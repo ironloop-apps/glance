@@ -92,9 +92,9 @@ enum SampleData {
 
     static let aiJSON = """
     {
-      "provider": "oracle",
+      "provider": "local",
       "choices": [
-        {"id":"oracle","label":"Oracle","available":true,"model":"small-model","detail":"","today":12,"quota":[]},
+        {"id":"local","label":"Local","available":true,"model":"small-model","detail":"","today":12,"quota":[]},
         {"id":"gemini","label":"Gemini","available":true,"model":"fast-model-2.5-flash-lite-preview","detail":"","today":3,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z"},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z"}]},
         {"id":"claude","label":"Claude","available":true,"model":"strong-model","detail":"","today":0,"quota":[{"label":"5 hours","usedPercent":62,"resetsAt":"2026-10-03T14:40:00Z"},{"label":"Week","usedPercent":91,"resetsAt":"2026-10-08T09:00:00Z"}]}
       ]

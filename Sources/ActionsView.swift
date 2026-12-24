@@ -51,12 +51,12 @@ struct ActionsView: View {
     private var groups: some View {
         Section {
             ForEach(store.groups) { group in
-                groupLink(group.name, symbol: group.symbol, detail: preview(group))
+                groupLink(group.name, symbol: group.symbol, color: group.color, detail: preview(group))
             }
             // installs need a home even when the server has no app actions
             if store.loaded, !store.groups.contains(where: \.isApps) {
                 NavigationLink(value: ActionPlace.installs) {
-                    groupLabel("Apps", symbol: "square.grid.2x2", detail: "Sign and install")
+                    groupLabel("Apps", symbol: "square.grid.2x2.fill", color: AreaColor.apps, detail: "Sign and install")
                 }
             }
         }
@@ -67,13 +67,13 @@ struct ActionsView: View {
         return ((group.isApps ? ["Install"] : []) + labels).joined(separator: ", ")
     }
 
-    private func groupLink(_ name: String, symbol: String, detail: String) -> some View {
+    private func groupLink(_ name: String, symbol: String, color: Color, detail: String) -> some View {
         NavigationLink(value: ActionPlace.group(name)) {
-            groupLabel(name, symbol: symbol, detail: detail)
+            groupLabel(name, symbol: symbol, color: color, detail: detail)
         }
     }
 
-    private func groupLabel(_ name: String, symbol: String, detail: String) -> some View {
+    private func groupLabel(_ name: String, symbol: String, color: Color, detail: String) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
@@ -81,7 +81,7 @@ struct ActionsView: View {
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             }
         } icon: {
-            Image(systemName: symbol).foregroundStyle(.tint)
+            AreaIcon(symbol: symbol, color: color)
         }
     }
 
@@ -120,13 +120,6 @@ struct ActionGroupView: View {
 
     var body: some View {
         List {
-            if group?.isApps ?? false {
-                Section {
-                    NavigationLink(value: ActionPlace.installs) {
-                        Label("Install and update", systemImage: "square.and.arrow.down")
-                    }
-                }
-            }
             if let actions = group?.actions, !actions.isEmpty {
                 Section {
                     ForEach(actions) { ActionRow(action: $0, store: store) }
@@ -159,6 +152,7 @@ struct ActionRow: View {
     var body: some View {
         RunButton(action: action, store: store, showOutput: action.kind == "command") {
             HStack(spacing: 12) {
+                AreaIcon(symbol: action.symbol, color: action.color)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(action.label).foregroundStyle(.primary)
                     detail

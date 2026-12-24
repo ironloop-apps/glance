@@ -93,12 +93,26 @@ final class GlanceTests: XCTestCase {
     func testPinsAndGroups() async throws {
         let store = ActionsStore()
         await store.load()
-        XCTAssertEqual(store.pinned.map(\.id), ["filter-pause-5", "filter-resume"], "the server's choice until the first change")
+        XCTAssertEqual(store.pinned.map(\.id), ["filter-pause-5"], "the server's choice until the first change")
         store.togglePin("backup-now")
-        XCTAssertEqual(store.pinned.map(\.id), ["filter-pause-5", "filter-resume", "backup-now"])
+        XCTAssertEqual(store.pinned.map(\.id), ["filter-pause-5", "backup-now"])
         store.togglePin("filter-pause-5")
         XCTAssertEqual(ActionsStore().isPinned("backup-now"), false, "nothing is pinned before the list is there")
         XCTAssertFalse(store.groups.contains { $0.name == "AI" }, "the AI tab does that")
+    }
+
+    func testPausingAndResumingTakeTurns() async throws {
+        let store = ActionsStore()
+        await store.load()
+        XCTAssertFalse(store.listed.contains { $0.id == "filter-resume" }, "nothing to resume yet")
+        store.run(try XCTUnwrap(store.pinned.first { $0.id == "filter-pause-5" }))
+        try await wait("resume takes its place") { store.pinned.map(\.id) == ["filter-resume"] }
+        XCTAssertFalse(store.listed.contains { $0.id == "filter-pause-30" })
+        XCTAssertEqual(store.label(for: "filter-pause-5"), "Pause filtering 5 min", "its run still has a name")
+        store.togglePin("backup-now")
+        store.run(try XCTUnwrap(store.pinned.first { $0.id == "filter-resume" }))
+        try await wait("pause is back") { store.pinned.map(\.id) == ["filter-pause-5", "backup-now"] }
+        XCTAssertNil(store.results["filter-pause-5"], "no check mark from last time")
     }
 
     func testSwitchingAI() async throws {
@@ -108,7 +122,7 @@ final class GlanceTests: XCTestCase {
         store.use(try XCTUnwrap(choices.first { $0.id == "claude" }))
         try await wait("the refusal") { store.switching == nil }
         XCTAssertEqual(store.refusals["claude"], "The test question timed out.")
-        XCTAssertEqual(store.status?.provider, "oracle")
+        XCTAssertEqual(store.status?.provider, "local")
         store.use(try XCTUnwrap(choices.first { $0.id == "gemini" }))
         try await wait("the switch") { store.switching == nil }
         XCTAssertEqual(store.status?.provider, "gemini")
