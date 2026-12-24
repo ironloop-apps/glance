@@ -200,7 +200,11 @@ final class EveryButtonTests: XCTestCase {
         address.tap()
         address.typeText("https://home.example.com")
         app.secureTextFields.firstMatch.tap()
-        app.secureTextFields.firstMatch.typeText("key")
+        app.secureTextFields.firstMatch.typeText(String(repeating: "k3y", count: 22))
+        // a full-length key stays on the line of its name
+        let name = app.staticTexts["Key"].firstMatch.frame, field = app.secureTextFields.firstMatch.frame
+        XCTAssertLessThan(abs(name.midY - field.midY), 8, "the key moved to its own line")
+        XCTAssertGreaterThan(field.minX, name.maxX)
         button("Test connection").tap()
         see("Connected.")
         snap("settings")

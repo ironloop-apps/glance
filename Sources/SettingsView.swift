@@ -1,5 +1,27 @@
 import SwiftUI
 
+/// A name with its field beside it. `LabeledContent` moves the field to the next line
+/// once what's in it is wide, as every real key is.
+private struct FieldRow<Field: View>: View {
+    let label: String
+    @ViewBuilder let field: Field
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label).foregroundStyle(.secondary)
+                field.multilineTextAlignment(.leading)
+            }
+        } else {
+            HStack(spacing: 16) {
+                Text(label).fixedSize()
+                field.multilineTextAlignment(.trailing).frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
 struct SettingsView: View {
     let settings: AppSettings
     /// Something typed here isn't applied yet.
@@ -31,21 +53,19 @@ struct SettingsView: View {
 
     // The name stays beside the field, so a filled-in one still says what it is.
     private func address(_ name: String, _ text: Binding<String>, example: String) -> some View {
-        LabeledContent("Address") {
+        FieldRow(label: "Address") {
             TextField(name, text: text, prompt: Text(example))
                 .textContentType(.URL)
                 .keyboardType(.URL)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .multilineTextAlignment(.trailing)
                 .accessibilityIdentifier(name)
         }
     }
 
     private func key(_ name: String, _ text: Binding<String>) -> some View {
-        LabeledContent("Key") {
+        FieldRow(label: "Key") {
             SecureField(name, text: text, prompt: Text("API key"))
-                .multilineTextAlignment(.trailing)
                 .accessibilityIdentifier(name)
         }
     }
