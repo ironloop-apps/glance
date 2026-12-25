@@ -60,6 +60,18 @@ final class ServicesStore {
         restartedAt[name].map { now.timeIntervalSince($0) < 90 } ?? false
     }
 
+    @MainActor
+    private func markRecentlyRestarted(_ name: String) {
+        let when = Date()
+        restartedAt[name] = when
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(90))
+            if self?.restartedAt[name] == when {
+                self?.restartedAt.removeValue(forKey: name)
+            }
+        }
+    }
+
     /// Fires the restart and returns at once; the row shows it in flight and the
     /// next poll reflects the real state.
     @MainActor
@@ -69,16 +81,10 @@ final class ServicesStore {
         Task {
             do {
                 try await server.client.restart(service: name)
-                let when = Date()
-                restartedAt[name] = when
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(90))
-                    if self?.restartedAt[name] == when {
-                        self?.restartedAt.removeValue(forKey: name)
-                    }
-                }
+                markRecentlyRestarted(name)
             } catch APIError.transport(_, let code) where code?.isLostOrTimedOut == true {
                 // restarting what carries the connection drops the answer, not the restart
+                markRecentlyRestarted(name)
                 errorTitle = "No answer to the restart"
                 lastError = "The connection dropped before the server answered. \(name) may have restarted; its state here will tell."
             } catch {

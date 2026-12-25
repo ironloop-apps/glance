@@ -38,10 +38,13 @@ struct RootView: View {
 
     /// Set by a link: the action it asks about, once the list has loaded.
     @State private var linked: HomelabAction?
-    @State private var pendingLink: String?
+    @State private var pendingLink: PendingActionLink?
     @State private var unknownLink: String?
+    @State private var unavailableLink: HomelabAction?
     @State private var showingRestartError = false
     @State private var settingsEdited = false
+
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $tab) {
@@ -54,6 +57,7 @@ struct RootView: View {
                              settingsClosed: {
                                  let now = AppSettings.shared.connection
                                  if now.sideloadURL != apps.server.sideloadURL || now.sideloadKey != apps.server.sideloadKey {
+                                     apps.cancelUpdates()
                                      apps = SideloadStore(server: now)
                                  }
                                  settingsClosed()
@@ -85,35 +89,75 @@ struct RootView: View {
         .onChange(of: status.fresh) { _, fresh in
             if fresh, !actions.loaded { Task { await actions.load() } }
         }
-        .task(id: PendingLink(id: pendingLink, loaded: actions.loaded, covered: covered)) {
-            guard let id = pendingLink, actions.loaded, !covered else { return }
-            try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled, pendingLink == id else { return }
-            pendingLink = nil
-            tab = .actions
-            ask(about: id)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { pendingLink = nil }
+        }
+        .onChange(of: tab) { _, newTab in
+            if newTab != .actions { pendingLink = nil }
+        }
+        .task(id: PendingLinkKey(link: pendingLink, loaded: actions.loaded, covered: covered)) {
+            guard let pending = pendingLink else { return }
+            let remaining = 60 - Date().timeIntervalSince(pending.receivedAt)
+            guard remaining > 0 else {
+                pendingLink = nil
+                return
+            }
+            if actions.loaded, !covered {
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled, pendingLink == pending else { return }
+                guard Date().timeIntervalSince(pending.receivedAt) < 60 else {
+                    pendingLink = nil
+                    return
+                }
+                pendingLink = nil
+                tab = .actions
+                ask(about: pending.id)
+            } else {
+                try? await Task.sleep(for: .seconds(remaining))
+                if !Task.isCancelled, pendingLink == pending {
+                    pendingLink = nil
+                }
+            }
         }
         .sensoryFeedback(.error, trigger: actions.refused)
         .sensoryFeedback(trigger: actions.finished?.id) { _, _ in
-            actions.finished.map { $0.state == .failed ? .error : .success }
+            guard let state = actions.finished?.state else { return nil }
+            switch state {
+            case .succeeded: return .success
+            case .failed: return .error
+            case .running, .unknown: return nil
+            }
         }
         // Only for links, which have no button to anchor to; taps ask at their own row.
         .alert(
-            linked.map { "\($0.label)?" } ?? "",
+            linked.map {
+                (actions.uncertain.contains($0.id) || actions.lost.contains($0.id))
+                    ? "It may already be running. Run again?" : "\($0.label)?"
+            } ?? "",
             isPresented: isPresent($linked),
             presenting: linked
         ) { action in
-            Button(action.label, role: action.isDestructive ? .destructive : nil) {
+            let mayBeRunning = actions.uncertain.contains(action.id) || actions.lost.contains(action.id)
+            Button(mayBeRunning ? "Run again" : action.label, role: action.isDestructive ? .destructive : nil) {
                 actions.run(action, showOutput: action.kind == "command")
             }
             Button("Cancel", role: .cancel) {}
         } message: { action in
-            if let description = action.description { Text(description) }
+            if actions.uncertain.contains(action.id) || actions.lost.contains(action.id) {
+                Text(action.description ?? action.label)
+            } else if let description = action.description {
+                Text(description)
+            }
         }
         .alert("Unknown action", isPresented: isPresent($unknownLink), presenting: unknownLink) { _ in
             Button("OK", role: .cancel) {}
         } message: { id in
             Text("The server has no action called \(id).")
+        }
+        .alert("Action unavailable", isPresented: isPresent($unavailableLink), presenting: unavailableLink) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { action in
+            Text("\(action.label) isn't available right now.")
         }
         // an alert can't appear over a sheet, nor while one is leaving, and would be lost
         .task(id: RestartError(text: services.lastError, covered: covered)) {
@@ -133,13 +177,21 @@ struct RootView: View {
         let covered: Bool
     }
 
-    private struct PendingLink: Equatable {
-        let id: String?
+    private struct PendingActionLink: Equatable {
+        let id: String
+        let receivedAt: Date
+    }
+
+    private struct PendingLinkKey: Equatable {
+        let link: PendingActionLink?
         let loaded: Bool
         let covered: Bool
     }
 
-    private var covered: Bool { showingSettings || actions.shown != nil || watch.detail != nil }
+    private var covered: Bool {
+        showingSettings || actions.shown != nil || watch.detail != nil
+            || linked != nil || unknownLink != nil || unavailableLink != nil || showingRestartError
+    }
 
     private func isPresent<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
         Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
@@ -153,6 +205,10 @@ struct RootView: View {
         showingSettings = false
         actions.shown = nil
         watch.closeDetail()
+        linked = nil
+        unknownLink = nil
+        unavailableLink = nil
+        showingRestartError = false
         if case .action = route {} else { pendingLink = nil }
         switch route {
         case .home: tab = .home; homePath = []
@@ -166,11 +222,13 @@ struct RootView: View {
         case .action(let id):
             tab = .actions
             actionsPath = []
-            pendingLink = id
+            let pending = PendingActionLink(id: id, receivedAt: Date())
+            pendingLink = pending
             if actions.actions.isEmpty { await actions.load() }
             // an alert cannot appear while a sheet is still leaving
             if covered { try? await Task.sleep(for: .milliseconds(700)) }
-            if actions.loaded, pendingLink == id {
+            if actions.loaded, !self.covered, pendingLink == pending,
+               Date().timeIntervalSince(pending.receivedAt) < 60 {
                 pendingLink = nil
                 ask(about: id)
             }
@@ -183,9 +241,17 @@ struct RootView: View {
         // without a list the error on the Actions screen says enough
         guard actions.loaded else { return }
         if let action = actions.actions.first(where: { $0.id == id }) {
-            if let group = action.group, actions.groups.contains(where: { $0.name == group }) { actionsPath = [.group(group)] }
+            if action.id.hasPrefix("ai-") {
+                tab = .ai
+                return
+            }
             // already going: its output is the answer
             guard !actions.isRunning(id) else { return actions.show(id) }
+            guard action.isAvailable else {
+                unavailableLink = action
+                return
+            }
+            if let group = action.group, actions.groups.contains(where: { $0.name == group }) { actionsPath = [.group(group)] }
             linked = action
         } else {
             unknownLink = id

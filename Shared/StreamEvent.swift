@@ -10,12 +10,37 @@ enum StreamEvent {
     case unreadable
 
     init(_ line: String) {
-        guard line.hasPrefix("data: ") else { self = .other; return }
-        let data = Data(line.dropFirst(6).utf8)
+        var parser = StreamParser()
+        self = parser.feed(line)
+    }
+}
+
+/// Parses SSE lines while keeping track of the current `event:` name, so
+/// `data:` payloads for other named events do not break the status stream.
+struct StreamParser {
+    private var eventName: String?
+
+    mutating func feed(_ line: String) -> StreamEvent {
+        if line.isEmpty {
+            eventName = nil
+            return .other
+        }
+        if line.hasPrefix("event:") {
+            let name = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            eventName = name.isEmpty ? nil : name
+            return .other
+        }
+        guard line.hasPrefix("data:") else { return .other }
+        if let eventName, eventName != "status", eventName != "message" {
+            return .other
+        }
+        let payload = line.dropFirst(5)
+        let trimmed = payload.first == " " ? payload.dropFirst() : payload
+        let data = Data(trimmed.utf8)
         if let status = try? APIClient.decoder.decode(Status.self, from: data) {
-            self = .status(status, raw: data)
+            return .status(status, raw: data)
         } else {
-            self = .unreadable
+            return .unreadable
         }
     }
 }

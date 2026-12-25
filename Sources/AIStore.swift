@@ -24,15 +24,18 @@ final class AIStore {
 
     private let server: Connection
     private let confirmTimeout: TimeInterval
+    private let serverTimeout: TimeInterval
     private let pollInterval: Duration
 
     init(
         server: Connection = AppSettings.shared.connection,
         confirmTimeout: TimeInterval = 150,
+        serverTimeout: TimeInterval = 125,
         pollInterval: Duration = .seconds(5)
     ) {
         self.server = server
         self.confirmTimeout = confirmTimeout
+        self.serverTimeout = serverTimeout
         self.pollInterval = pollInterval
     }
 
@@ -75,7 +78,11 @@ final class AIStore {
                 confirmations += 1
                 loadError = nil
                 switched += 1
-            } catch APIError.transport {
+            } catch APIError.transport(let message, let code) {
+                if code?.isOffline == true {
+                    refuse(choice, message)
+                    return
+                }
                 // the phone lost the answer, which says nothing about the switch
                 switch await confirmed(choice.id) {
                 case .switched:
@@ -100,15 +107,18 @@ final class AIStore {
     @MainActor
     private func confirmed(_ id: String) async -> Confirmation {
         let deadline = switchingSince.addingTimeInterval(confirmTimeout)
-        var answered = false
-        repeat {
+        let settledBy = switchingSince.addingTimeInterval(serverTimeout)
+        var answeredAfterSettle = false
+        while true {
+            let checkTime = Date()
             if await load() {
-                answered = true
                 if status?.provider == id { return .switched }
+                if checkTime >= settledBy { answeredAfterSettle = true }
             }
+            if Date() >= deadline { break }
             try? await Task.sleep(for: pollInterval)
-        } while Date() < deadline
-        return answered ? .rejected : .unconfirmed
+        }
+        return answeredAfterSettle ? .rejected : .unconfirmed
     }
 
     @MainActor

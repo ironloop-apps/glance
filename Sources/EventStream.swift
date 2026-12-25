@@ -24,8 +24,9 @@ struct EventStream {
                         throw http.statusCode == 401 ? APIError.unauthorized : APIError.server(http.statusCode)
                     }
 
+                    var parser = StreamParser()
                     for try await line in bytes.lines {
-                        continuation.yield(StreamEvent(line))
+                        continuation.yield(parser.feed(line))
                     }
                     continuation.finish()
                 } catch {

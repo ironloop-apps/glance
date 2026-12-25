@@ -12,11 +12,15 @@ struct RunButton<Content: View>: View {
 
     @State private var confirming = false
 
+    private var mayBeRunning: Bool {
+        store.uncertain.contains(action.id) || store.lost.contains(action.id)
+    }
+
     var body: some View {
         Button {
             if store.isRunning(action.id) {
                 store.show(action.id)
-            } else if action.needsConfirmation {
+            } else if action.needsConfirmation || mayBeRunning {
                 confirming = true
             } else {
                 start()
@@ -24,11 +28,19 @@ struct RunButton<Content: View>: View {
         } label: {
             label.contentShape(.rect)
         }
-        .confirmationDialog("\(action.label)?", isPresented: $confirming, titleVisibility: .visible) {
-            Button(action.label, role: action.isDestructive ? .destructive : nil) { start() }
+        .confirmationDialog(
+            mayBeRunning ? "It may already be running. Run again?" : "\(action.label)?",
+            isPresented: $confirming,
+            titleVisibility: .visible
+        ) {
+            Button(mayBeRunning ? "Run again" : action.label, role: action.isDestructive ? .destructive : nil) { start() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            if let description = action.description { Text(description) }
+            if mayBeRunning {
+                Text(action.description ?? action.label)
+            } else if let description = action.description {
+                Text(description)
+            }
         }
     }
 
@@ -58,12 +70,13 @@ struct RunSummary {
     let failed: Bool
 
     init?(actionID: String, store: ActionsStore) {
-        if let error = store.errors[actionID] {
-            text = error
-            failed = true
-        } else if store.isRunning(actionID) {
-            text = "Running"
+        let uncertain = store.uncertain.contains(actionID) || store.lost.contains(actionID)
+        if store.isRunning(actionID) {
+            text = store.errors[actionID] ?? "Running"
             failed = false
+        } else if let error = store.errors[actionID] {
+            text = error
+            failed = !uncertain
         } else if let job = store.latest(actionID),
                   // after a day the description says more than an old result
                   Date().timeIntervalSince(job.endedAt ?? job.startedAt) < 86_400 {
@@ -77,11 +90,15 @@ struct RunSummary {
     static func describe(_ job: Job) -> String {
         guard let ended = job.endedAt, !job.isRunning else { return "Running" }
         let when = ended.formatted(.relative(presentation: .named))
-        if job.state == .failed {
+        switch job.state {
+        case .failed:
             let why = job.error ?? job.lastLine
             return why.map { "Failed \(when): \($0)" } ?? "Failed \(when)"
+        case .succeeded:
+            return "Finished \(when), took \(DateText.duration(ended.timeIntervalSince(job.startedAt)))"
+        case .running, .unknown:
+            return "Result unknown, \(when)"
         }
-        return "Finished \(when), took \(DateText.duration(ended.timeIntervalSince(job.startedAt)))"
     }
 }
 
@@ -123,9 +140,9 @@ struct RunBar: View {
                     store.show(notice.action)
                 } label: {
                     HStack(spacing: 12) {
-                        JobSymbol(state: notice.failed ? .failed : .succeeded)
+                        JobSymbol(state: notice.state)
                         // one text, so large type can't squeeze the name out; the symbol says how it ended
-                        Text("\(store.label(for: notice.action)) \(notice.failed ? "failed" : "finished")")
+                        Text(noticeText(notice))
                             .font(.subheadline.weight(.semibold)).lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -145,6 +162,16 @@ struct RunBar: View {
             }
         }
         .padding(.horizontal, 18)
+    }
+
+    private func noticeText(_ notice: Notice) -> String {
+        let name = store.label(for: notice.action)
+        if notice.uncertain { return "\(name) may have started" }
+        switch notice.state {
+        case .succeeded: return "\(name) finished"
+        case .failed: return "\(name) failed"
+        case .running, .unknown: return "\(name) result unknown"
+        }
     }
 }
 
@@ -178,11 +205,17 @@ struct RunSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let error = store.errors[run.id], !store.lost.contains(run.id) {
-                    ContentUnavailableView("Couldn't run it", systemImage: "exclamationmark.triangle", description: Text(error))
-                } else if store.isRunning(run.id), (store.running[run.id] ?? nil) == nil {
+                if store.isRunning(run.id), (store.running[run.id] ?? nil) == nil {
                     // started, but the server has not answered yet; never show an older run here
                     ProgressView("Starting")
+                } else if store.uncertain.contains(run.id) {
+                    ContentUnavailableView(
+                        "May already be running",
+                        systemImage: "questionmark.circle",
+                        description: Text(store.errors[run.id] ?? "No answer from the server; it may have started.")
+                    )
+                } else if let error = store.errors[run.id], !store.lost.contains(run.id) {
+                    ContentUnavailableView("Couldn't run it", systemImage: "exclamationmark.triangle", description: Text(error))
                 } else if let job = store.latest(run.id) {
                     RunOutputView(job: job, title: run.title, problem: store.errors[run.id], server: store.server).id(job.id)
                 } else {

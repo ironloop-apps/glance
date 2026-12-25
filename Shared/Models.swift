@@ -214,7 +214,7 @@ struct Job: Decodable, Identifiable {
     let tail: [String]?
     let error: String?
 
-    var isRunning: Bool { state == .running }
+    var isRunning: Bool { state == .running || (state == .unknown && endedAt == nil) }
 
     /// Newest line with something on it, as a one-line summary.
     var lastLine: String? {
@@ -286,7 +286,7 @@ struct SideloadJob: Decodable, Identifiable {
     let changed: Bool
     let error: String?
 
-    var isRunning: Bool { state == .running }
+    var isRunning: Bool { state == .running || state == .unknown }
 }
 
 enum SideloadJobState: String, Decodable {

@@ -8,7 +8,7 @@ let package = Package(
         .target(name: "Glance", path: ".",
                 exclude: ["Tests", "UITests", "ShareExtension", "docs", "scripts", "README.md", "project.yml"],
                 sources: ["Shared", "Sources/Findings.swift", "Sources/ActionsStore.swift", "Sources/AIStore.swift",
-                          "Sources/SampleData.swift", "Sources/SampleServer.swift"]),
+                          "Sources/Route.swift", "Sources/SampleData.swift", "Sources/SampleServer.swift"]),
         .testTarget(name: "GlanceTests", dependencies: ["Glance"], path: "Tests"),
     ]
 )

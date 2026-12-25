@@ -280,7 +280,7 @@ extension URLError.Code {
     /// Errors where the request never left the device.
     var isOffline: Bool {
         switch self {
-        case .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
             return true
         #if !os(Linux)
         case .dataNotAllowed, .internationalRoamingOff:

@@ -44,7 +44,9 @@ enum Route: Hashable {
         case "ai": self = .ai
         case "apps": self = .apps
         case "action":
-            let id = url.lastPathComponent
+            guard url.path.hasPrefix("/") else { return nil }
+            let rest = url.path.dropFirst()
+            let id = String(rest.hasSuffix("/") ? rest.dropLast() : rest)
             guard id.range(of: "^[a-z0-9-]{1,64}$", options: .regularExpression) != nil else { return nil }
             self = .action(id)
         default: return nil

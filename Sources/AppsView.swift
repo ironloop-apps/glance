@@ -8,6 +8,7 @@ final class SideloadStore {
     /// How the last update of each app went.
     private(set) var outcomes: [String: Outcome] = [:]
     private(set) var loaded = false
+    private var updateTasks: [String: Task<Void, Never>] = [:]
 
     struct Outcome {
         let text: String
@@ -18,6 +19,13 @@ final class SideloadStore {
 
     init(server: Connection = AppSettings.shared.connection) {
         self.server = server
+    }
+
+    @MainActor
+    func cancelUpdates() {
+        updateTasks.values.forEach { $0.cancel() }
+        updateTasks.removeAll()
+        updating.removeAll()
     }
 
     @MainActor
@@ -41,8 +49,11 @@ final class SideloadStore {
         guard !updating.contains(app.id) else { return }
         updating.insert(app.id)
         outcomes[app.id] = nil
-        Task {
-            defer { updating.remove(app.id) }
+        updateTasks[app.id] = Task {
+            defer {
+                updating.remove(app.id)
+                updateTasks.removeValue(forKey: app.id)
+            }
             do {
                 let client = server.sideloadClient
                 var job = try await client.refreshSideload(app: app.id, select: select)
@@ -56,7 +67,7 @@ final class SideloadStore {
                     } catch {
                         // the server keeps going when the phone loses signal or sleeps
                         misses += 1
-                        if misses >= 15 { throw error }
+                        if misses >= 15 || isCancellation(error) { throw error }
                     }
                 }
                 switch job.state {
@@ -67,7 +78,9 @@ final class SideloadStore {
                 }
                 await load()
             } catch {
-                outcomes[app.id] = Outcome(text: error.localizedDescription, failed: true)
+                if !isCancellation(error) {
+                    outcomes[app.id] = Outcome(text: error.localizedDescription, failed: true)
+                }
             }
         }
     }

@@ -167,17 +167,38 @@ final class GlanceTests: XCTestCase {
         for line in ["data: {}", #"data: {"generated_at":"not-a-date"}"#] {
             guard case .unreadable = StreamEvent(line) else { return XCTFail("should be unreadable: \(line)") }
         }
+
+        var parser = StreamParser()
+        guard case .other = parser.feed("event: job"),
+              case .other = parser.feed(#"data: {"id":"j1"}"#),
+              case .other = parser.feed("") else {
+            return XCTFail("other named events should be ignored")
+        }
+        guard case .other = parser.feed("event: status"),
+              case .status = parser.feed("data: " + json),
+              case .other = parser.feed("") else {
+            return XCTFail("named status event should still decode")
+        }
+        guard case .unreadable = parser.feed("data: {}") else {
+            return XCTFail("default event with bad json should be unreadable")
+        }
     }
 
     func testUnknownEnumValuesAndUnreadableDecoding() throws {
         let job = try APIClient.decode(Job.self, from: Data(#"{"id":"j1","action":"a","state":"queued","started_at":"2026-10-03T12:00:00Z"}"#.utf8))
         XCTAssertEqual(job.state, .unknown)
+        XCTAssertTrue(job.isRunning, "unknown state without ended_at stays running")
+
+        let endedUnknown = try APIClient.decode(Job.self, from: Data(#"{"id":"j2","action":"a","state":"queued","started_at":"2026-10-03T12:00:00Z","ended_at":"2026-10-03T12:01:00Z"}"#.utf8))
+        XCTAssertEqual(endedUnknown.state, .unknown)
+        XCTAssertFalse(endedUnknown.isRunning)
 
         let backup = try APIClient.decode(BackupRun.self, from: Data(#"{"job":"daily","started_at":"2026-10-03T12:00:00Z","duration_s":10,"result":"skipped"}"#.utf8))
         XCTAssertEqual(backup.result, .unknown)
 
         let sideload = try APIClient.decode(SideloadJob.self, from: Data(#"{"id":"s1","app":"reader","state":"verifying","changed":false}"#.utf8))
         XCTAssertEqual(sideload.state, .unknown)
+        XCTAssertTrue(sideload.isRunning, "unknown sideload state keeps polling")
 
         XCTAssertThrowsError(try APIClient.decode(Status.self, from: Data(#"{"generated_at":"not-a-date"}"#.utf8))) { error in
             guard case APIError.unreadable = error else { return XCTFail("expected unreadable, got \(error)") }
@@ -185,13 +206,22 @@ final class GlanceTests: XCTestCase {
     }
 
     func testTransportCodesClassifyOfflineVsLostOrTimedOut() {
-        XCTAssertTrue(URLError.Code.notConnectedToInternet.isOffline)
+        XCTAssertFalse(URLError.Code.notConnectedToInternet.isOffline, "Wi-Fi can drop mid-request")
         XCTAssertFalse(URLError.Code.notConnectedToInternet.isLostOrTimedOut)
         XCTAssertTrue(URLError.Code.cannotConnectToHost.isOffline)
+        XCTAssertTrue(URLError.Code.cannotFindHost.isOffline)
+        XCTAssertTrue(URLError.Code.dnsLookupFailed.isOffline)
         XCTAssertTrue(URLError.Code.networkConnectionLost.isLostOrTimedOut)
         XCTAssertFalse(URLError.Code.networkConnectionLost.isOffline)
         XCTAssertTrue(URLError.Code.timedOut.isLostOrTimedOut)
         XCTAssertFalse(URLError.Code.timedOut.isOffline)
+    }
+
+    func testActionRouteRejectsNestedPaths() throws {
+        XCTAssertEqual(Route(url: try XCTUnwrap(URL(string: "glance://action/backup-now"))), .action("backup-now"))
+        XCTAssertEqual(Route(url: try XCTUnwrap(URL(string: "glance://action/backup-now/"))), .action("backup-now"))
+        XCTAssertNil(Route(url: try XCTUnwrap(URL(string: "glance://action/x/y/backup-now"))))
+        XCTAssertNil(Route(url: try XCTUnwrap(URL(string: "glance://action/"))))
     }
 
     func testActionsStoreMissesAndStale() async throws {
@@ -254,27 +284,32 @@ final class GlanceTests: XCTestCase {
             return try await server.answer(request)
         }
 
-        let store = ActionsStore()
+        let store = ActionsStore(recoverPolls: 2, recoverInterval: .milliseconds(20), followInterval: .milliseconds(20))
         await store.load()
         let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
 
-        // Offline error never reached the server
-        runError = APIError.transport("The Internet connection appears to be offline.", .notConnectedToInternet)
+        // Offline error where the connection never opened
+        runError = APIError.transport("Could not connect to the server.", .cannotConnectToHost)
         store.run(action, showOutput: true)
         try await wait("offline refusal") { !store.isRunning(action.id) && store.errors[action.id] != nil }
-        XCTAssertEqual(store.errors[action.id], "The Internet connection appears to be offline.")
+        XCTAssertEqual(store.errors[action.id], "Could not connect to the server.")
+        XCTAssertFalse(store.uncertain.contains(action.id))
         XCTAssertNil(store.announced, "failure is already shown in the open sheet")
         store.shown = nil
 
-        // Lost answer where recent jobs show it did not start
+        // Lost answer where recent jobs show it did not start after polling
         runError = APIError.transport("timed out", .timedOut)
         recentOverride = []
         store.run(action)
-        try await wait("uncertain refusal") { !store.isRunning(action.id) && store.errors[action.id] != nil }
+        try await wait("uncertain start") { !store.isRunning(action.id) && store.uncertain.contains(action.id) }
         XCTAssertEqual(store.errors[action.id], "No answer from the server; it may have started.")
+        XCTAssertEqual(store.announced?.state, .unknown)
+        XCTAssertEqual(store.announced?.uncertain, true)
+        XCTAssertEqual(store.announced?.failed, false)
         store.dismissAnnouncement()
 
-        // Lost answer where recent jobs show it is running
+        // Wi-Fi drop (.notConnectedToInternet) still checks recent jobs and adopts running job
+        runError = APIError.transport("The Internet connection appears to be offline.", .notConnectedToInternet)
         let now = Date.iso8601Plain.string(from: Date())
         let runningJob: [String: Any] = ["id": "j-lost", "action": action.id, "state": "running", "started_at": now]
         recentOverride = [runningJob]
@@ -282,6 +317,7 @@ final class GlanceTests: XCTestCase {
         store.run(action)
         try await wait("picked up as running") { (store.running[action.id] ?? nil)?.id == "j-lost" }
         XCTAssertNil(store.errors[action.id])
+        XCTAssertFalse(store.uncertain.contains(action.id))
         let finishedJob: [String: Any] = ["id": "j-lost", "action": action.id, "state": "succeeded", "started_at": now, "ended_at": now]
         recentOverride = [finishedJob]
         jobOverride = finishedJob
@@ -310,21 +346,23 @@ final class GlanceTests: XCTestCase {
         let earlier = Date.iso8601Plain.string(from: Date().addingTimeInterval(-3_600))
         let oldJob: [String: Any] = ["id": "j-old", "action": "filter-resume", "state": "succeeded", "started_at": earlier, "ended_at": earlier]
         jobsAnswer = .failure(APIError.transport("timed out", .timedOut))
-        let coldStore = ActionsStore()
+        let coldStore = ActionsStore(recoverPolls: 1, recoverInterval: .milliseconds(20), followInterval: .milliseconds(20))
         await coldStore.load()
         let action = try XCTUnwrap(coldStore.actions.first { $0.id == "filter-resume" })
 
         runAnswer = .failure(APIError.transport("timed out", .timedOut))
         jobsAnswer = .success([oldJob])
         coldStore.run(action)
-        try await wait("cold uncertain refusal") { !coldStore.isRunning(action.id) && coldStore.errors[action.id] != nil }
+        try await wait("cold uncertain start") { !coldStore.isRunning(action.id) && coldStore.uncertain.contains(action.id) }
         XCTAssertEqual(coldStore.errors[action.id], "No answer from the server; it may have started.")
         XCTAssertNil(coldStore.results[action.id])
-        XCTAssertEqual(coldStore.announced?.failed, true)
+        XCTAssertEqual(coldStore.announced?.state, .unknown)
+        XCTAssertEqual(coldStore.announced?.uncertain, true)
 
-        // Two finished runs while recent jobs fail, then a lost third run must not pick up the first
+        // Two finished runs while recent jobs fail, then a lost third run must not pick up earlier runs
+        // or a run older than 60s before the tap
         jobsAnswer = .success([])
-        let store = ActionsStore()
+        let store = ActionsStore(recoverPolls: 1, recoverInterval: .milliseconds(20), followInterval: .milliseconds(20))
         await store.load()
         jobsAnswer = .failure(APIError.transport("timed out", .timedOut))
 
@@ -341,60 +379,306 @@ final class GlanceTests: XCTestCase {
         try await wait("second run finishes") { !store.isRunning(action.id) && store.results[action.id]?.id == "j-second" }
         store.dismissAnnouncement()
 
+        let staleExternal: [String: Any] = [
+            "id": "j-stale-ext",
+            "action": action.id,
+            "state": "running",
+            "started_at": Date.iso8601Plain.string(from: Date().addingTimeInterval(-120)),
+        ]
         runAnswer = .failure(APIError.transport("timed out", .timedOut))
-        jobsAnswer = .success([secondJob, firstJob])
+        jobsAnswer = .success([secondJob, firstJob, staleExternal])
         store.run(action)
-        try await wait("third run uncertain refusal") { !store.isRunning(action.id) && store.errors[action.id] != nil }
+        try await wait("third run uncertain") { !store.isRunning(action.id) && store.uncertain.contains(action.id) }
         XCTAssertEqual(store.errors[action.id], "No answer from the server; it may have started.")
         XCTAssertEqual(store.results[action.id]?.id, "j-second")
-        XCTAssertEqual(store.announced?.failed, true)
+        XCTAssertEqual(store.announced?.state, .unknown)
+        XCTAssertEqual(store.announced?.uncertain, true)
+
+        // A later refresh while uncertain still must not mistake the stale running job for this start
+        await store.load()
+        XCTAssertFalse(store.isRunning(action.id))
+        XCTAssertTrue(store.uncertain.contains(action.id))
+        XCTAssertEqual(store.errors[action.id], "No answer from the server; it may have started.")
+        XCTAssertEqual(store.results[action.id]?.id, "j-second")
     }
 
-    func testFollowDecodingErrorSaysUnreadable() async throws {
+    func testUncertainStartPollsAndAdoptsLateFinishedRun() async throws {
         let server = SampleServer()
+        var recentPolls = 0
+        var jobsAnswer: Result<[[String: Any]], Error> = .success([])
+        var postAnswer: (Data, Int)?
         APIClient.stand = { request in
             let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path.hasPrefix("/api/v1/actions/"), let postAnswer {
+                return postAnswer
+            }
+            if path == "/api/v1/jobs" {
+                recentPolls += 1
+                return (try JSONSerialization.data(withJSONObject: ["jobs": try jobsAnswer.get()]), 200)
+            }
+            return try await server.answer(request)
+        }
+
+        let store = ActionsStore(recoverPolls: 3, recoverInterval: .milliseconds(20), followInterval: .milliseconds(20))
+        await store.load()
+        let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
+
+        // Unreadable POST response keeps looking across polls and adopts a newly finished run on the next refresh
+        postAnswer = (Data("{}".utf8), 200)
+        jobsAnswer = .failure(APIError.transport("timed out", .timedOut))
+        recentPolls = 0
+        store.run(action)
+        try await wait("uncertain after retries") { !store.isRunning(action.id) && store.uncertain.contains(action.id) }
+        XCTAssertEqual(recentPolls, 4, "initial check plus 3 retry polls")
+        XCTAssertEqual(store.errors[action.id], "The server's answer wasn't understood; it may have started.")
+        XCTAssertEqual(store.announced?.uncertain, true)
+
+        // Later refresh finds the finished job started within the 60s clock-skew window
+        let started = Date.iso8601Plain.string(from: Date().addingTimeInterval(-30))
+        let ended = Date.iso8601Plain.string(from: Date())
+        jobsAnswer = .success([["id": "j-late", "action": action.id, "state": "succeeded", "started_at": started, "ended_at": ended]])
+        await store.load()
+        XCTAssertFalse(store.uncertain.contains(action.id))
+        XCTAssertNil(store.errors[action.id])
+        XCTAssertEqual(store.results[action.id]?.id, "j-late")
+        XCTAssertEqual(store.announced?.state, .succeeded)
+    }
+
+    func testFollowDecodingErrorKeepsActionBlockedWhileRunningInRecent() async throws {
+        let server = SampleServer()
+        var jobState = "running"
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/actions/filter-resume" {
+                let now = Date.iso8601Plain.string(from: Date())
+                return (try JSONSerialization.data(withJSONObject: ["id": "j-unreadable", "action": "filter-resume", "state": "running", "started_at": now]), 200)
+            }
+            if request.httpMethod == "GET", path == "/api/v1/jobs" {
+                let now = Date.iso8601Plain.string(from: Date())
+                var job: [String: Any] = ["id": "j-unreadable", "action": "filter-resume", "state": jobState, "started_at": now]
+                if jobState != "running" { job["ended_at"] = now }
+                return (try JSONSerialization.data(withJSONObject: ["jobs": [job]]), 200)
+            }
             if request.httpMethod == "GET", path.hasPrefix("/api/v1/jobs/") {
                 return (Data("{}".utf8), 200)
             }
             return try await server.answer(request)
         }
 
-        let store = ActionsStore()
+        let store = ActionsStore(recoverPolls: 1, recoverInterval: .milliseconds(20), followInterval: .milliseconds(20))
         await store.load()
         let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
         store.run(action)
-        try await wait("unreadable error") { !store.isRunning(action.id) && store.errors[action.id] != nil }
-        XCTAssertEqual(store.errors[action.id], APIError.unreadable.errorDescription)
+        try await wait("unreadable error while blocked") { store.errors[action.id] == APIError.unreadable.errorDescription }
+        XCTAssertTrue(store.isRunning(action.id), "action must stay blocked while /jobs lists it as running")
+
+        jobState = "succeeded"
+        try await wait("finishes via recent") { !store.isRunning(action.id) && store.results[action.id]?.state == .succeeded }
+        XCTAssertNil(store.errors[action.id])
+    }
+
+    func testUnreadableFollowRestartsRecentPollingWhenReappeared() async throws {
+        let server = SampleServer()
+        var jobsAnswer: Result<[[String: Any]], Error> = .success([])
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/actions/filter-resume" {
+                let now = Date.iso8601Plain.string(from: Date())
+                return (try JSONSerialization.data(withJSONObject: ["id": "j-unreadable-again", "action": "filter-resume", "state": "running", "started_at": now]), 200)
+            }
+            if request.httpMethod == "GET", path == "/api/v1/jobs" {
+                return (try JSONSerialization.data(withJSONObject: ["jobs": try jobsAnswer.get()]), 200)
+            }
+            if request.httpMethod == "GET", path.hasPrefix("/api/v1/jobs/") {
+                return (Data("{}".utf8), 200)
+            }
+            return try await server.answer(request)
+        }
+
+        let store = ActionsStore(recoverPolls: 1, recoverInterval: .milliseconds(10), followInterval: .milliseconds(10))
+        await store.load()
+        jobsAnswer = .failure(APIError.transport("timed out", .timedOut))
+        let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
+        store.run(action)
+        try await wait("gives up after 15 failed polls") {
+            !store.isRunning(action.id) && store.errors[action.id] == APIError.unreadable.errorDescription
+        }
+
+        let now = Date.iso8601Plain.string(from: Date())
+        jobsAnswer = .success([["id": "j-unreadable-again", "action": action.id, "state": "running", "started_at": now]])
+        await store.load()
+        XCTAssertTrue(store.isRunning(action.id))
+
+        jobsAnswer = .success([["id": "j-unreadable-again", "action": action.id, "state": "succeeded", "started_at": now, "ended_at": now]])
+        try await wait("resumed polling finishes unreadable job") {
+            !store.isRunning(action.id) && store.results[action.id]?.state == .succeeded
+        }
+        XCTAssertNil(store.errors[action.id])
+    }
+
+    func testLoadRecentDoesNotPrematurelyAnnounceFollowedRun() async throws {
+        let server = SampleServer()
+        var recentJobs: [[String: Any]] = []
+        var jobState = "running"
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/actions/filter-resume" {
+                let now = Date.iso8601Plain.string(from: Date())
+                return (try JSONSerialization.data(withJSONObject: ["id": "j-follow", "action": "filter-resume", "state": "running", "started_at": now]), 200)
+            }
+            if request.httpMethod == "GET", path == "/api/v1/jobs" {
+                return (try JSONSerialization.data(withJSONObject: ["jobs": recentJobs]), 200)
+            }
+            if request.httpMethod == "GET", path == "/api/v1/jobs/j-follow" {
+                let now = Date.iso8601Plain.string(from: Date())
+                var job: [String: Any] = ["id": "j-follow", "action": "filter-resume", "state": jobState, "started_at": now]
+                if jobState != "running" { job["ended_at"] = now }
+                return (try JSONSerialization.data(withJSONObject: job), 200)
+            }
+            return try await server.answer(request)
+        }
+
+        let store = ActionsStore(recoverPolls: 1, recoverInterval: .milliseconds(20), followInterval: .milliseconds(200))
+        await store.load()
+        let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
+        store.run(action, showOutput: true)
+        try await wait("follow started") { (store.running[action.id] ?? nil)?.id == "j-follow" }
+
+        let now = Date.iso8601Plain.string(from: Date())
+        let ended = Date.iso8601Plain.string(from: Date().addingTimeInterval(2))
+        recentJobs = [["id": "j-follow", "action": action.id, "state": "succeeded", "started_at": now, "ended_at": ended]]
+        await store.load()
+        XCTAssertNil(store.announced, "must not announce while the run is still being followed")
+
+        store.shown = nil
+        jobState = "succeeded"
+        try await wait("followed run finishes and announces") {
+            !store.isRunning(action.id) && store.announced?.action == action.id
+        }
+        XCTAssertEqual(store.announced?.state, .succeeded)
+    }
+
+    func testStaleLoadRecentDoesNotResurrectFinishedJob() async throws {
+        let server = SampleServer()
+        var delayStaleJobs = false
+        var staleLoadStarted = false
+        let started = Date.iso8601Plain.string(from: Date())
+        let staleRunningJob: [String: Any] = ["id": "j-resurrect", "action": "filter-resume", "state": "running", "started_at": started]
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/actions/filter-resume" {
+                return (try JSONSerialization.data(withJSONObject: ["id": "j-resurrect", "action": "filter-resume", "state": "succeeded", "started_at": started, "ended_at": started]), 200)
+            }
+            if request.httpMethod == "GET", path == "/api/v1/jobs" {
+                if delayStaleJobs {
+                    delayStaleJobs = false
+                    staleLoadStarted = true
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    return (try JSONSerialization.data(withJSONObject: ["jobs": [staleRunningJob]]), 200)
+                }
+                return (try JSONSerialization.data(withJSONObject: ["jobs": []]), 200)
+            }
+            return try await server.answer(request)
+        }
+
+        let store = ActionsStore(recoverPolls: 1, recoverInterval: .milliseconds(10), followInterval: .milliseconds(10))
+        await store.load()
+        let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
+
+        delayStaleJobs = true
+        let staleLoad = Task { await store.load() }
+        try await wait("stale load reached jobs") { staleLoadStarted }
+
+        store.run(action)
+        try await wait("run finishes") { !store.isRunning(action.id) && store.results[action.id]?.id == "j-resurrect" }
+
+        await staleLoad.value
+        XCTAssertFalse(store.isRunning(action.id))
+        XCTAssertEqual(store.results[action.id]?.state, .succeeded)
+    }
+
+    func testUnknownJobStateContinuesPollingAndIsNeutralWhenEnded() async throws {
+        let server = SampleServer()
+        var jobCalls = 0
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/actions/filter-resume" {
+                let now = Date.iso8601Plain.string(from: Date())
+                return (try JSONSerialization.data(withJSONObject: ["id": "j-queued", "action": "filter-resume", "state": "queued", "started_at": now]), 200)
+            }
+            if request.httpMethod == "GET", path == "/api/v1/jobs/j-queued" {
+                jobCalls += 1
+                let now = Date.iso8601Plain.string(from: Date())
+                let job: [String: Any] = jobCalls < 2
+                    ? ["id": "j-queued", "action": "filter-resume", "state": "queued", "started_at": now]
+                    : ["id": "j-queued", "action": "filter-resume", "state": "done-weird", "started_at": now, "ended_at": now]
+                return (try JSONSerialization.data(withJSONObject: job), 200)
+            }
+            return try await server.answer(request)
+        }
+
+        let store = ActionsStore(recoverPolls: 1, recoverInterval: .milliseconds(20), followInterval: .milliseconds(20))
+        await store.load()
+        let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
+        store.run(action)
+        try await wait("unknown job ends") { !store.isRunning(action.id) && store.results[action.id] != nil }
+        XCTAssertGreaterThanOrEqual(jobCalls, 2)
+        XCTAssertEqual(store.results[action.id]?.state, .unknown)
+        XCTAssertEqual(store.announced?.state, .unknown)
+        XCTAssertEqual(store.announced?.failed, false)
     }
 
     func testAISwitchUnconfirmedVsRejectedAndSwitched() async throws {
         let server = SampleServer()
-        var aiAnswer: Result<Data, Error>?
+        let oldAI = try JSONSerialization.data(withJSONObject: SampleData.object(SampleData.aiJSON))
+        var aiAnswer: Result<Data, Error> = .success(oldAI)
+        var postError: Error = APIError.transport("lost", .networkConnectionLost)
+        var checks = 0
+        var failAfterFirstCheck = false
         APIClient.stand = { request in
             let path = request.url?.path ?? ""
             if request.httpMethod == "POST", path == "/api/v1/ai/provider" {
-                throw APIError.transport("lost", .networkConnectionLost)
+                throw postError
             }
-            if request.httpMethod == "GET", path == "/api/v1/ai", let aiAnswer {
+            if request.httpMethod == "GET", path == "/api/v1/ai" {
+                if checks == 0 && !failAfterFirstCheck {
+                    return try await server.answer(request)
+                }
+                checks += 1
+                if failAfterFirstCheck {
+                    if checks == 1 { return (oldAI, 200) }
+                    throw APIError.transport("still offline", .notConnectedToInternet)
+                }
                 return (try aiAnswer.get(), 200)
             }
             return try await server.answer(request)
         }
 
-        let store = AIStore(confirmTimeout: 0.12, pollInterval: .milliseconds(30))
+        let store = AIStore(confirmTimeout: 0.15, serverTimeout: 0.05, pollInterval: .milliseconds(25))
         await store.load()
         let gemini = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
 
-        // All polls fail -> unconfirmed, not "Not switched"
-        aiAnswer = .failure(APIError.transport("still offline", .notConnectedToInternet))
+        // Early check answers with old provider before serverTimeout, later checks fail -> unconfirmed
+        checks = 0
+        failAfterFirstCheck = true
         store.use(gemini)
-        try await wait("unconfirmed finishes") { store.switching == nil }
+        try await wait("early answer then offline is unconfirmed") { store.switching == nil }
         XCTAssertTrue(store.unconfirmed.contains("gemini"))
         XCTAssertTrue(store.refusals.isEmpty)
+        failAfterFirstCheck = false
 
-        // Poll answers with old provider -> rejected
-        aiAnswer = nil
+        // Offline error fails at once without polling
+        postError = APIError.transport("Could not connect to the server.", .cannotConnectToHost)
+        aiAnswer = .failure(APIError.transport("should not poll", .timedOut))
+        checks = 1
+        store.use(gemini)
+        try await wait("offline fails immediately") { store.switching == nil }
+        XCTAssertEqual(store.refusals["gemini"], "Could not connect to the server.")
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+
+        // Poll answers with old provider after serverTimeout -> rejected
+        postError = APIError.transport("lost", .networkConnectionLost)
+        aiAnswer = .success(oldAI)
         store.use(gemini)
         try await wait("rejected finishes") { store.switching == nil }
         XCTAssertEqual(store.refusals["gemini"], "The connection dropped before the server answered.")

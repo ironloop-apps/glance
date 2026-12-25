@@ -11,6 +11,7 @@ struct ShareView: View {
     @State private var loading = true
     @State private var loadError: String?
     @State private var sending: String?
+    @State private var sent = false
     @State private var settings = AppSettings.shared
 
     var body: some View {
@@ -57,7 +58,7 @@ struct ShareView: View {
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
-                            .disabled(payload.isEmpty || sending != nil)
+                            .disabled(payload.isEmpty || sending != nil || sent)
                         }
                         if loading {
                             ProgressView()
@@ -81,7 +82,7 @@ struct ShareView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { done() }
+                    Button(sent ? "Done" : "Cancel") { done() }
                 }
             }
             .task {
@@ -128,6 +129,7 @@ struct ShareView: View {
                     UIPasteboard.general.string = link
                 }
                 if result.ok {
+                    sent = true
                     status = target.accepts == "file"
                         ? result.link == nil ? "Uploaded" : "Uploaded, link copied"
                         : "Saved to \(target.label)"
@@ -136,6 +138,11 @@ struct ShareView: View {
                 } else {
                     status = result.detail ?? "Couldn't save it"
                 }
+            } catch APIError.unreadable {
+                sent = true
+                status = target.accepts == "file"
+                    ? "Uploaded, but the server's answer wasn't understood."
+                    : "Saved to \(target.label), but the server's answer wasn't understood."
             } catch {
                 status = error.localizedDescription
             }

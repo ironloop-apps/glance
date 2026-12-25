@@ -128,7 +128,7 @@ struct HomeView: View {
         guard connected else { return }
         async let s: Void = status.load()
         async let a: Void = actions.load()
-        async let m: Void = ai.load()
+        async let m = ai.load()
         _ = await (s, a, m)
     }
 
@@ -404,6 +404,8 @@ private struct ActionTile: View {
     private var indicator: some View {
         if store.isRunning(action.id) {
             ProgressView()
+        } else if store.uncertain.contains(action.id) || store.lost.contains(action.id) {
+            JobSymbol(state: .unknown)
         } else if store.errors[action.id] != nil {
             JobSymbol(state: .failed)
         } else if let result = store.results[action.id] {

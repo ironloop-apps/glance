@@ -14,7 +14,10 @@ struct ActionGroup: Identifiable {
 struct Notice: Equatable {
     let id = UUID()
     let action: String
-    let failed: Bool
+    let state: JobState
+    var uncertain = false
+
+    var failed: Bool { state == .failed }
 }
 
 /// The output sheet: which action it follows. Runs of actions the server no
@@ -41,6 +44,10 @@ final class ActionsStore {
     private(set) var errors: [String: String] = [:]
     /// Actions whose run did start before contact was lost, so its output is still worth showing.
     private(set) var lost: Set<String> = []
+    /// Actions whose start answer was lost or unreadable and not yet found in recent runs.
+    private(set) var uncertain: Set<String> = []
+    /// Earliest start time (`tapTime - 60s`) allowed when adopting a run for an uncertain action.
+    private var uncertainSince: [String: Date] = [:]
     /// The run that just ended; drives the haptic.
     private(set) var finished: Job?
     /// Counts runs that could not start, for the haptic.
@@ -55,6 +62,9 @@ final class ActionsStore {
     private var hasLoadedRecent = false
     /// Running jobs whose per-job payload couldn't be read, so reloading doesn't loop on them.
     private var unreadableJobs: Set<String> = []
+    /// Orders overlapping recent-job loads so an older answer never overwrites a newer one.
+    private var recentSequence = 0
+    private var latestRecentSequence = 0
     /// Failures nobody has opened or closed yet, oldest first.
     private var unseen: [Notice] = []
     /// The output sheet, on whatever tab is open.
@@ -77,9 +87,20 @@ final class ActionsStore {
     private let pinnedKey: String
     private let seenKey: String
     let server: Connection
+    private let recoverPolls: Int
+    private let recoverInterval: Duration
+    private let followInterval: Duration
 
-    init(server: Connection = AppSettings.shared.connection) {
+    init(
+        server: Connection = AppSettings.shared.connection,
+        recoverPolls: Int = 3,
+        recoverInterval: Duration = .seconds(3),
+        followInterval: Duration = .seconds(2)
+    ) {
         self.server = server
+        self.recoverPolls = recoverPolls
+        self.recoverInterval = recoverInterval
+        self.followInterval = followInterval
         let defaults = UserDefaults.standard
         pinnedKey = "pinnedActions " + server.baseURL
         seenKey = "runsSeenUntil " + server.baseURL
@@ -190,30 +211,107 @@ final class ActionsStore {
         await loadRecent()
     }
 
-    @MainActor
-    private func loadRecent() async {
-        // older servers have no such endpoint; the list is optional
-        guard let list = try? await server.client.recentJobs() else { return }
+    private enum RecentLoad {
+        case loaded, failed, unsupported
+    }
+
+    @MainActor @discardableResult
+    private func loadRecent() async -> RecentLoad {
+        recentSequence += 1
+        let sequence = recentSequence
+        let list: JobList
+        do {
+            list = try await server.client.recentJobs()
+        } catch APIError.server(404, _) {
+            return .unsupported
+        } catch {
+            return .failed
+        }
+        guard sequence > latestRecentSequence else { return .loaded }
+        latestRecentSequence = sequence
         hasLoadedRecent = true
+        let priorKnown = knownJobIDs
         recent = list.jobs
         knownJobIDs.formUnion(recent.map(\.id))
-        // runs started before this launch, or from somewhere else
-        for job in recent where job.isRunning && !isRunning(job.action) && !unreadableJobs.contains(job.id) {
-            running.updateValue(job, forKey: job.action)
-            // contact is back
-            settle(job.action)
-            Task { await follow(job) }
+
+        let runningByAction = Dictionary(
+            recent.filter(\.isRunning).map { ($0.action, $0) },
+            uniquingKeysWith: { a, b in a.startedAt >= b.startedAt ? a : b }
+        )
+        let finishedByID = Dictionary(
+            recent.filter { !$0.isRunning }.map { ($0.id, $0) },
+            uniquingKeysWith: { a, _ in a }
+        )
+
+        // unreadable jobs that /jobs still lists as running keep the action blocked
+        for (action, current) in running {
+            guard let tracked = current, unreadableJobs.contains(tracked.id) else { continue }
+            if let live = runningByAction[action], live.id == tracked.id {
+                running.updateValue(live, forKey: action)
+                results[action] = live
+            } else if let done = finishedByID[tracked.id] {
+                running.removeValue(forKey: action)
+                unreadableJobs.remove(done.id)
+                settle(action)
+                results[action] = done
+                finished = done
+                announce(done, followed: true)
+            } else {
+                running.removeValue(forKey: action)
+            }
         }
+
+        // runs started before this launch, or from somewhere else
+        for job in recent where job.isRunning && !isRunning(job.action) && !told.contains(job.id) {
+            if uncertain.contains(job.action),
+               job.startedAt < (uncertainSince[job.action] ?? .distantFuture) {
+                continue
+            }
+            if unreadableJobs.contains(job.id) {
+                if uncertain.remove(job.action) != nil {
+                    uncertainSince.removeValue(forKey: job.action)
+                    errors[job.action] = nil
+                }
+                running.updateValue(job, forKey: job.action)
+                lost.insert(job.action)
+                results[job.action] = job
+                if errors[job.action] == nil {
+                    errors[job.action] = APIError.unreadable.errorDescription
+                }
+                Task { await followViaRecent(job) }
+            } else {
+                running.updateValue(job, forKey: job.action)
+                // contact is back
+                settle(job.action)
+                Task { await follow(job) }
+            }
+        }
+
+        // an uncertain start has appeared already finished
+        for job in recent.filter({ !$0.isRunning }).sorted(by: { $0.startedAt > $1.startedAt }) {
+            guard uncertain.contains(job.action),
+                  !priorKnown.contains(job.id),
+                  job.startedAt >= (uncertainSince[job.action] ?? .distantFuture) else { continue }
+            unreadableJobs.remove(job.id)
+            settle(job.action)
+            results[job.action] = job
+            finished = job
+            announce(job, followed: true)
+        }
+
         // a run that was lost has ended after all
         for job in recent where !job.isRunning && lost.contains(job.action) && results[job.action]?.id == job.id {
             unreadableJobs.remove(job.id)
             settle(job.action)
             results[job.action] = job
+            finished = job
+            announce(job, followed: true)
         }
-        for job in recent.filter({ !$0.isRunning && ($0.endedAt ?? .distantPast) > seenUntil })
+        for job in recent.filter({ !$0.isRunning && !isRunning($0.action) && ($0.endedAt ?? .distantPast) > seenUntil })
             .sorted(by: { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) }) {
             announce(job)
         }
+        return .loaded
     }
 
     // MARK: Running
@@ -223,6 +321,8 @@ final class ActionsStore {
     @MainActor
     func run(_ action: HomelabAction, showOutput: Bool = false) {
         guard !isRunning(action.id) else { return }
+        let tapTime = Date()
+        let cutoff = tapTime.addingTimeInterval(-60)
         running.updateValue(nil, forKey: action.id)
         settle(action.id)
         if showOutput { show(action.id) }
@@ -232,7 +332,10 @@ final class ActionsStore {
             do {
                 let job = try await server.client.run(action: action.id)
                 knownJobIDs.insert(job.id)
-                if job.action != action.id { running.removeValue(forKey: action.id) }
+                if job.action != action.id {
+                    running.removeValue(forKey: action.id)
+                    guard !isRunning(job.action) else { return }
+                }
                 running.updateValue(job, forKey: job.action)
                 await follow(job)
             } catch APIError.transport(let message, let code) {
@@ -241,34 +344,79 @@ final class ActionsStore {
                     failStart(action.id, with: message)
                     return
                 }
-                await loadRecent()
-                if Task.isCancelled {
-                    running.removeValue(forKey: action.id)
-                    return
-                }
-                if let live = recent.filter({ $0.action == action.id && $0.isRunning && !unreadableJobs.contains($0.id) })
-                    .max(by: { $0.startedAt < $1.startedAt }) {
-                    running.updateValue(live, forKey: action.id)
-                    await follow(live)
-                    return
-                }
-                running.removeValue(forKey: action.id)
-                if hadRecent,
-                   let done = recent.filter({ $0.action == action.id && !$0.isRunning && !knownIDs.contains($0.id) })
-                    .max(by: { $0.startedAt < $1.startedAt }) {
-                    results[action.id] = done
-                    finished = done
-                    announce(done, followed: true)
-                    return
-                }
-                failStart(action.id, with: "No answer from the server; it may have started.")
+                await recoverStart(
+                    action.id,
+                    cutoff: cutoff,
+                    knownIDs: knownIDs,
+                    hadRecent: hadRecent,
+                    showOutput: showOutput,
+                    message: "No answer from the server; it may have started."
+                )
+            } catch APIError.unreadable {
+                await recoverStart(
+                    action.id,
+                    cutoff: cutoff,
+                    knownIDs: knownIDs,
+                    hadRecent: hadRecent,
+                    showOutput: showOutput,
+                    message: "The server's answer wasn't understood; it may have started."
+                )
             } catch {
                 running.removeValue(forKey: action.id)
-                if !isCancellation(error) {
+                if isCancellation(error) {
+                    if showOutput, shown?.id == action.id { shown = nil }
+                } else {
                     failStart(action.id, with: error.localizedDescription)
                 }
             }
         }
+    }
+
+    @MainActor
+    private func recoverStart(
+        _ actionID: String,
+        cutoff: Date,
+        knownIDs: Set<String>,
+        hadRecent: Bool,
+        showOutput: Bool,
+        message: String
+    ) async {
+        for attempt in 0...recoverPolls {
+            if attempt > 0 {
+                try? await Task.sleep(for: recoverInterval)
+                if Task.isCancelled {
+                    running.removeValue(forKey: actionID)
+                    if showOutput, shown?.id == actionID { shown = nil }
+                    return
+                }
+            }
+            let recentStatus = await loadRecent()
+            if Task.isCancelled {
+                running.removeValue(forKey: actionID)
+                if showOutput, shown?.id == actionID { shown = nil }
+                return
+            }
+            if let live = recent.filter({
+                $0.action == actionID && $0.isRunning && !knownIDs.contains($0.id) && $0.startedAt >= cutoff && !unreadableJobs.contains($0.id)
+            }).max(by: { $0.startedAt < $1.startedAt }) {
+                running.updateValue(live, forKey: actionID)
+                await follow(live)
+                return
+            }
+            if hadRecent,
+               let done = recent.filter({
+                   $0.action == actionID && !$0.isRunning && !knownIDs.contains($0.id) && $0.startedAt >= cutoff
+               }).max(by: { $0.startedAt < $1.startedAt }) {
+                running.removeValue(forKey: actionID)
+                results[actionID] = done
+                finished = done
+                announce(done, followed: true)
+                return
+            }
+            if recentStatus == .unsupported { break }
+        }
+        running.removeValue(forKey: actionID)
+        markUncertain(actionID, cutoff: cutoff, with: message)
     }
 
     func show(_ id: String) {
@@ -290,20 +438,64 @@ final class ActionsStore {
             finished = done
             announce(done, followed: true)
         } catch {
+            if case APIError.unreadable = error {
+                unreadableJobs.insert(job.id)
+                lost.insert(job.action)
+                results[job.action] = job
+                errors[job.action] = error.localizedDescription
+                await followViaRecent(job)
+                await load()
+                return
+            }
             running.removeValue(forKey: job.action)
             lost.insert(job.action)
             results[job.action] = job
             if case APIError.server(404, _) = error {
                 errors[job.action] = "The server no longer knows this run, so how it ended is unknown."
-            } else if case APIError.unreadable = error {
-                unreadableJobs.insert(job.id)
-                errors[job.action] = error.localizedDescription
             } else if !isCancellation(error) {
                 errors[job.action] = "Lost contact with the server. The run may still be going."
             }
         }
         // what can be run may have changed, e.g. pausing makes room for resuming
         await load()
+    }
+
+    @MainActor
+    private func followViaRecent(_ job: Job) async {
+        func stopTracking() {
+            if (running[job.action] ?? nil)?.id == job.id {
+                running.removeValue(forKey: job.action)
+            }
+        }
+        var misses = 0
+        while (running[job.action] ?? nil)?.id == job.id {
+            if Task.isCancelled {
+                stopTracking()
+                return
+            }
+            let status = await loadRecent()
+            if Task.isCancelled {
+                stopTracking()
+                return
+            }
+            switch status {
+            case .loaded:
+                misses = 0
+                guard (running[job.action] ?? nil)?.id == job.id,
+                      let updated = recent.first(where: { $0.id == job.id }),
+                      updated.isRunning else { return }
+            case .unsupported:
+                stopTracking()
+                return
+            case .failed:
+                misses += 1
+                if misses >= 15 {
+                    stopTracking()
+                    return
+                }
+            }
+            try? await Task.sleep(for: followInterval)
+        }
     }
 
     /// Polls until the job ends. A dropped connection is not a failed job, so a
@@ -313,7 +505,7 @@ final class ActionsStore {
         var current = job
         var failures = 0
         while current.isRunning {
-            try await Task.sleep(for: .seconds(2))
+            try await Task.sleep(for: followInterval)
             do {
                 current = try await server.client.job(id: job.id)
                 failures = 0
@@ -333,14 +525,24 @@ final class ActionsStore {
     @MainActor
     private func failStart(_ action: String, with message: String) {
         errors[action] = message
-        if shown?.id != action { show(Notice(action: action, failed: true)) }
+        if shown?.id != action { show(Notice(action: action, state: .failed)) }
         refused += 1
+    }
+
+    @MainActor
+    private func markUncertain(_ action: String, cutoff: Date, with message: String) {
+        uncertain.insert(action)
+        uncertainSince[action] = cutoff
+        errors[action] = message
+        if shown?.id != action { show(Notice(action: action, state: .unknown, uncertain: true)) }
     }
 
     /// Nothing is wrong with this action any more.
     private func settle(_ action: String) {
         errors[action] = nil
         lost.remove(action)
+        uncertain.remove(action)
+        uncertainSince.removeValue(forKey: action)
     }
 
     /// A run followed to its end is always news; the server's clock may be behind this one's.
@@ -350,15 +552,15 @@ final class ActionsStore {
         seenUntil = max(seenUntil, ended)
         // already looking at it
         guard shown?.id != job.action else { return }
-        show(Notice(action: job.action, failed: job.state == .failed))
+        show(Notice(action: job.action, state: job.state))
     }
 
-    /// A failure stays until it is opened or closed, and nothing pushes it aside.
+    /// A failure or unknown result stays until it is opened or closed, and nothing pushes it aside.
     private func show(_ notice: Notice) {
         unseen.removeAll { $0.action == notice.action }
-        if notice.failed { unseen.append(notice) }
+        if notice.state != .succeeded { unseen.append(notice) }
         announced = unseen.first ?? notice
-        guard !notice.failed, announced == notice else { return }
+        guard notice.state == .succeeded, announced == notice else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(8))
             if announced == notice { announced = nil }

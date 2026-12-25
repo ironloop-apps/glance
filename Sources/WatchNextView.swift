@@ -62,16 +62,18 @@ final class WatchNextStore {
             do {
                 try await server.client.refreshWatchNext()
                 var seen = false
-                for turn in 0..<360 {
+                var answered = 0
+                for _ in 0..<360 {
                     try await Task.sleep(for: .seconds(5))
                     guard await load() else { continue }
+                    answered += 1
                     // the list from before says "not refreshing" too, until the server gets going
                     if data?.refreshing ?? false { seen = true; continue }
                     if seen || data?.generatedAt != before {
                         if let error = data?.error { actionError = error }
                         return
                     }
-                    if turn >= 5 {
+                    if answered >= 5 {
                         actionError = data?.error ?? "The server didn't start making new picks."
                         return
                     }

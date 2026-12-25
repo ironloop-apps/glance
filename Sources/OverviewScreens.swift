@@ -84,16 +84,17 @@ struct BackupRow: View {
             }
         }
         .sensoryFeedback(.success, trigger: copied)
+        .task(id: copied) {
+            guard copied > 0 else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { withAnimation { showCopied = false } }
+        }
         .contextMenu {
             if let id = run.snapshotId {
                 Button("Copy snapshot \(id)", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = id
                     copied += 1
                     withAnimation { showCopied = true }
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        withAnimation { showCopied = false }
-                    }
                 }
             }
         }
