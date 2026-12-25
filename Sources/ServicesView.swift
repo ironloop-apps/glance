@@ -10,8 +10,7 @@ final class ServicesStore {
 
     private(set) var state: State = .loading
     private(set) var restarting: Set<String> = []
-    /// When each service was last restarted, so Home doesn't offer Restart again
-    /// before the event stream catches up.
+    /// When a restart got no answer, so Restart isn't offered again before its state has told.
     private(set) var restartedAt: [String: Date] = [:]
     var lastError: String?
     private(set) var errorTitle = "Restart failed"
@@ -80,8 +79,8 @@ final class ServicesStore {
         restarting.insert(name)
         Task {
             do {
+                // answered only once it is back, so it can be restarted again right away
                 try await server.client.restart(service: name)
-                markRecentlyRestarted(name)
             } catch APIError.transport(_, let code) where code?.isLostOrTimedOut == true {
                 // restarting what carries the connection drops the answer, not the restart
                 markRecentlyRestarted(name)
@@ -232,7 +231,7 @@ struct RestartButton: View {
         if store.restarting.contains(name) {
             ProgressView()
         } else if store.recentlyRestarted(name) {
-            Text("Restarted, waiting for it to report")
+            Text("May have restarted, waiting for it to report")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)

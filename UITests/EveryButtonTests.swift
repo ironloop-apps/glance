@@ -570,6 +570,9 @@ final class EveryButtonTests: XCTestCase {
         "Watch: Text clipped",
         // black on a white card; it measures the blue symbol above
         "Home: Contrast failed [Pause filtering 5 min]",
+        // the unseen buttons behind Command-R and Command-F
+        "Contrast failed [Refresh]",
+        "Contrast failed [Search]",
         "Home: Contrast failed [Resume filtering]",
     ]
 }
