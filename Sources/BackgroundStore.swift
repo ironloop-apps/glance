@@ -34,8 +34,10 @@ final class BackgroundStore {
     var mode: String { wanted[Self.modeKey]?.mode ?? work?.mode ?? "" }
     var first: String { wanted[Self.firstKey]?.first ?? work?.first ?? "" }
     var changingMode: Bool { wanted[Self.modeKey] != nil }
+    var changingFirst: Bool { wanted[Self.firstKey] != nil }
 
     func isOn(_ kind: BackgroundWork.Kind) -> Bool { wanted[Self.key(kind.id)]?.on ?? kind.on }
+    func isChanging(_ kind: BackgroundWork.Kind) -> Bool { wanted[Self.key(kind.id)] != nil }
     func refusal(of kind: BackgroundWork.Kind) -> String? { refusals[Self.key(kind.id)] }
 
     @MainActor
@@ -82,8 +84,8 @@ final class BackgroundStore {
     private func change(_ change: BackgroundChange, key: String) {
         let press = (presses[key] ?? 0) + 1
         presses[key] = press
+        // an old refusal stays until the answer: taking its line away would move the row under the finger
         wanted[key] = change
-        refusals[key] = nil
         let before = last
         last = Task { @MainActor in
             await before?.value
@@ -112,10 +114,8 @@ final class BackgroundStore {
         }
         guard presses[key] == press else { return }
         wanted[key] = nil
-        if let why {
-            refusals[key] = why
-            refused += 1
-        }
+        refusals[key] = why
+        if why != nil { refused += 1 }
     }
 
     /// Whether things are as this change wanted them.

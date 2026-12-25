@@ -41,7 +41,7 @@ struct BackgroundSections: View {
                     Button(ends(work)) { asking = true }.multilineTextAlignment(.trailing)
                 }
             }
-            if let refusal = store.refusals[BackgroundStore.modeKey] { Refusal(text: refusal) }
+            if let refusal = store.refusals[BackgroundStore.modeKey] { Refusal(text: refusal, old: store.changingMode) }
         } header: {
             Text("Background work")
         } footer: {
@@ -112,10 +112,11 @@ struct BackgroundSections: View {
     private func kinds(_ work: BackgroundWork) -> some View {
         let open = work.work.filter { !$0.isFinished }
         let finished = work.work.filter(\.isFinished)
-        let leaders = open.filter { $0.canLead == true && (store.isOn($0) || $0.id == store.first) }
+        let leaders = open.filter { $0.canLead == true }
         return Section {
-            if leaders.count > 1 { order(leaders) }
-            if let refusal = store.refusals[BackgroundStore.firstKey] { Refusal(text: refusal) }
+            // whatever is on: a switch that took a row away made the list jump to its top
+            if leaders.count > 1 { order(leaders.filter { store.isOn($0) }) }
+            if let refusal = store.refusals[BackgroundStore.firstKey] { Refusal(text: refusal, old: store.changingFirst) }
             ForEach(open) { KindRow(kind: $0, store: store) }
             if !finished.isEmpty { fold(finished) }
         } header: {
@@ -160,9 +161,11 @@ struct BackgroundSections: View {
 
 private struct Refusal: View {
     let text: String
+    /// It is being tried again: out of sight, but its place stays.
+    let old: Bool
 
     var body: some View {
-        Text("Not changed. \(text)").font(.subheadline).foregroundStyle(.red)
+        Text("Not changed. \(text)").font(.subheadline).foregroundStyle(.red).opacity(old ? 0 : 1)
     }
 }
 
@@ -183,10 +186,11 @@ private struct KindRow: View {
                 if let progress = kind.progress {
                     Text(progress).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }
-                if let fraction = kind.fraction, !kind.isFinished, store.isOn(kind) {
-                    ProgressView(value: fraction).tint(AreaColor.ai).accessibilityHidden(true)
+                // grey when off, not gone: the row keeps its height under the finger
+                if let fraction = kind.fraction, !kind.isFinished {
+                    ProgressView(value: fraction).tint(store.isOn(kind) ? AreaColor.ai : .gray).accessibilityHidden(true)
                 }
-                if let refusal = store.refusal(of: kind) { Refusal(text: refusal) }
+                if let refusal = store.refusal(of: kind) { Refusal(text: refusal, old: store.isChanging(kind)) }
             }
         }
         .disabled(kind.locked == true)

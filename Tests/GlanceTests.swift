@@ -791,7 +791,13 @@ extension GlanceTests {
         let timeline = try kind("timeline", in: store)
         XCTAssertFalse(store.isOn(timeline))
         XCTAssertEqual(store.refusal(of: timeline), "The book server is not answering.")
-        // pressed twice: only the last counts, and an old reason goes
+        // tried again: the old reason keeps its place until the answer
+        store.turn(timeline, on: true)
+        XCTAssertTrue(store.isChanging(timeline))
+        XCTAssertNotNil(store.refusal(of: timeline))
+        try await wait("refused again") { store.refused == 2 }
+        XCTAssertFalse(store.isChanging(timeline))
+        // pressed twice: only the last counts
         let second = try kind("second", in: store)
         store.turn(second, on: false)
         store.turn(second, on: true)

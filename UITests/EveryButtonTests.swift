@@ -37,6 +37,7 @@ final class EveryButtonTests: XCTestCase {
         return found
     }
 
+    @discardableResult
     private func button(_ label: String, contains: Bool = false, line: UInt = #line) -> XCUIElement {
         let found = app.buttons.matching(NSPredicate(format: contains ? "label CONTAINS %@" : "label == %@", label)).firstMatch
         XCTAssertTrue(found.waitForExistence(timeout: 10), "no button: \(label)", line: line)
@@ -487,8 +488,10 @@ final class EveryButtonTests: XCTestCase {
         // nothing chosen: nothing changed
         let cancel = app.buttons["Cancel"].firstMatch
         if cancel.exists && cancel.isHittable { cancel.tap() } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            // beside the question, which stands in the middle
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).tap()
         }
+        XCTAssertTrue(app.buttons["Until I stop it"].waitForNonExistence(timeout: 5), "the question is gone")
         becomes(dial.buttons["Even"], "isSelected == true", "back to Even")
         dial.buttons["Wild"].tap()
         confirm("1 hour")
@@ -497,9 +500,11 @@ final class EveryButtonTests: XCTestCase {
         confirm("Until I stop it")
         snap("background-wild")
         becomes(dial.buttons["Wild"], "isSelected == true", "still wild")
-        XCTAssertTrue(button("When you stop it").exists)
+        button("When you stop it", contains: true) // its row reads as one: "Ends, When you stop it"
+        let place = dial.frame.minY
         dial.buttons["Off"].tap()
         see("Nothing is written ahead")
+        XCTAssertEqual(dial.frame.minY, place, accuracy: 3, "the dial stays under the finger")
         gone("When you stop it")
         snap("background-off")
         dial.buttons["Easy"].tap()
@@ -512,8 +517,13 @@ final class EveryButtonTests: XCTestCase {
         see("Local")
         let spoilers = kindSwitch("Spoiler check")
         XCTAssertEqual(spoilers.value as? String, "1")
+        // at the end of the list, where one that got shorter jumped to the top
+        app.swipeUp()
+        let place = spoilers.frame.minY
         flip(spoilers)
         becomes(spoilers, "value == '0'", "off")
+        XCTAssertEqual(spoilers.frame.minY, place, accuracy: 3, "the row stays under the finger")
+        snap("background-kind-off")
         sleep(1)
         XCTAssertEqual(spoilers.value as? String, "0", "and stays off")
         flip(spoilers)
@@ -524,6 +534,11 @@ final class EveryButtonTests: XCTestCase {
         see("Not changed. The book server is not answering.")
         XCTAssertEqual(timeline.value as? String, "0")
         snap("background-refused")
+        let refusedAt = timeline.frame.minY
+        flip(timeline)
+        sleep(2)
+        XCTAssertEqual(timeline.value as? String, "0", "refused again")
+        XCTAssertEqual(timeline.frame.minY, refusedAt, accuracy: 3, "and still in its place")
         XCTAssertFalse(kindSwitch("Moods and themes").isEnabled)
         XCTAssertFalse(app.switches.matching(NSPredicate(format: "label CONTAINS 'What to read next'")).firstMatch.exists)
         reach(app.staticTexts["Finished"].firstMatch, "Finished").tap()
