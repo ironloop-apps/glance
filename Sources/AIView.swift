@@ -2,33 +2,28 @@ import SwiftUI
 import UIKit
 
 /// Who answers for every app at home, what is left of each quota, and one tap to
-/// change it. The order never changes, so a card does not move under the finger.
+/// change it; then what the server writes on its own with what is left. The order
+/// never changes, so a card does not move under the finger.
 struct AIView: View {
     let store: AIStore
+    let background: BackgroundStore
 
     var body: some View {
         Group {
             if let status = store.status {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if let error = store.loadError {
-                            Label("Not updated: \(error)", systemImage: "wifi.slash")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-                        }
-                        if status.choices.isEmpty {
-                            ContentUnavailableView("No AI set up", systemImage: "sparkles", description: Text("The server lists none."))
-                        }
-                        ForEach(status.choices) { choice in
-                            AIChoiceCard(choice: choice, active: status.active, store: store)
-                        }
+                List {
+                    if let error = store.loadError ?? staleBackground { StaleNote(error) }
+                    if status.choices.isEmpty {
+                        ContentUnavailableView("No AI set up", systemImage: "sparkles", description: Text("The server lists none."))
+                            .listRowBackground(Color.clear)
                     }
-                    .frame(maxWidth: .readable)
-                    .padding(.horizontal)
-                    .padding(.bottom)
-                    .frame(maxWidth: .infinity)
+                    ForEach(status.choices) { choice in
+                        Section { AIChoiceCard(choice: choice, active: status.active, store: store) }
+                            .listSectionSpacing(12)
+                    }
+                    BackgroundSections(store: background, assistant: status.active)
                 }
+                .readableList()
             } else if store.unsupported {
                 ContentUnavailableView("Not on this server yet", systemImage: "sparkles",
                                        description: Text("The server does not offer a choice of AI."))
@@ -51,11 +46,23 @@ struct AIView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("AI")
         .navigationSubtitle("Answers for every app at home")
-        .refreshable { await store.load() }
-        .refreshShortcut { await store.load() }
+        .refreshable { await loadBoth() }
+        .refreshShortcut { await loadBoth() }
         .autoRefresh(every: .seconds(60)) { await store.load() }
+        .autoRefresh(every: .seconds(20)) { await background.load() }
+        // it may wait for one assistant and not for the other
+        .onChange(of: store.switched) { Task { await background.load() } }
         .sensoryFeedback(.success, trigger: store.switched)
         .sensoryFeedback(.error, trigger: store.refused)
+        .sensoryFeedback(.error, trigger: background.refused)
+    }
+
+    /// Without anything loaded, the background section says it itself.
+    private var staleBackground: String? { background.work == nil ? nil : background.loadError }
+
+    private func loadBoth() async {
+        await background.load()
+        await store.load()
     }
 }
 
@@ -90,24 +97,22 @@ private struct AIChoiceCard: View {
     private var keepsAnswering: String { active?.label ?? "The current one" }
 
     var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 12) {
-                // not ViewThatFits: a long model name would move one card's button and not the next one's
-                if typeSize.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: 12) {
+            // not ViewThatFits: a long model name would move one card's button and not the next one's
+            if typeSize.isAccessibilitySize {
+                name
+                control
+            } else {
+                HStack(alignment: .top, spacing: 12) {
                     name
+                    Spacer(minLength: 0)
                     control
-                } else {
-                    HStack(alignment: .top, spacing: 12) {
-                        name
-                        Spacer(minLength: 0)
-                        control
-                    }
                 }
-                messages
-                ForEach(choice.quotas) { QuotaMeter(quota: $0, tint: choice.color) }
             }
-            .padding(18)
+            messages
+            ForEach(choice.quotas) { QuotaMeter(quota: $0, tint: choice.color) }
         }
+        .listRowInsets(EdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18))
         .animation(.default, value: testing)
         .animation(.default, value: inUse)
     }

@@ -443,6 +443,122 @@ final class EveryButtonTests: XCTestCase {
         snap("ai-switched")
     }
 
+    /// Scrolls until it is there: a list makes only the rows near the screen.
+    @discardableResult
+    private func reach(_ element: XCUIElement, _ name: String, line: UInt = #line) -> XCUIElement {
+        for _ in 0..<10 where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(element.exists && element.isHittable, "never reached: \(name)", line: line)
+        // clear of the tab bar
+        if element.frame.midY > app.frame.height * 0.72 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
+        }
+        return element
+    }
+
+    private func kindSwitch(_ name: String, line: UInt = #line) -> XCUIElement {
+        reach(app.switches.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch, name, line: line)
+    }
+
+    /// The switch itself: a tap in the middle of its row lands on the words.
+    private func flip(_ row: XCUIElement) {
+        let inner = row.switches.firstMatch
+        if inner.exists { return inner.tap() }
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+    }
+
+    private func becomes(_ element: XCUIElement, _ format: String, _ why: String, line: UInt = #line) {
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: format), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 10), .completed, why, line: line)
+    }
+
+    func testBackgroundSpeed() {
+        launch("healthy")
+        tab("AI")
+        see("Local")
+        let dial = app.segmentedControls.firstMatch
+        reach(dial, "the dial")
+        see("Writing 2 at a time")
+        XCTAssertTrue(dial.buttons["Even"].isSelected)
+        snap("background")
+        dial.buttons["Wild"].tap()
+        XCTAssertTrue(app.buttons["Until I stop it"].waitForExistence(timeout: 5))
+        snap("background-how-long")
+        // nothing chosen: nothing changed
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists && cancel.isHittable { cancel.tap() } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        }
+        becomes(dial.buttons["Even"], "isSelected == true", "back to Even")
+        dial.buttons["Wild"].tap()
+        confirm("1 hour")
+        see("Writing 14 at a time")
+        button("then Even", contains: true).tap()
+        confirm("Until I stop it")
+        snap("background-wild")
+        becomes(dial.buttons["Wild"], "isSelected == true", "still wild")
+        XCTAssertTrue(button("When you stop it").exists)
+        dial.buttons["Off"].tap()
+        see("Nothing is written ahead")
+        gone("When you stop it")
+        snap("background-off")
+        dial.buttons["Easy"].tap()
+        see("Waiting: the limits are in use")
+    }
+
+    func testBackgroundKinds() {
+        launch("healthy")
+        tab("AI")
+        see("Local")
+        let spoilers = kindSwitch("Spoiler check")
+        XCTAssertEqual(spoilers.value as? String, "1")
+        flip(spoilers)
+        becomes(spoilers, "value == '0'", "off")
+        sleep(1)
+        XCTAssertEqual(spoilers.value as? String, "0", "and stays off")
+        flip(spoilers)
+        becomes(spoilers, "value == '1'", "on again")
+        // the server refuses this one: it goes back and says why
+        let timeline = kindSwitch("Timeline")
+        flip(timeline)
+        see("Not changed. The book server is not answering.")
+        XCTAssertEqual(timeline.value as? String, "0")
+        snap("background-refused")
+        XCTAssertFalse(kindSwitch("Moods and themes").isEnabled)
+        XCTAssertFalse(app.switches.matching(NSPredicate(format: "label CONTAINS 'What to read next'")).firstMatch.exists)
+        reach(app.staticTexts["Finished"].firstMatch, "Finished").tap()
+        kindSwitch("What to read next")
+        snap("background-finished")
+        for _ in 0..<6 where !app.buttons.matching(NSPredicate(format: "label CONTAINS 'Do first'")).firstMatch.isHittable {
+            app.swipeDown(velocity: .slow)
+        }
+        button("Do first", contains: true).tap()
+        snap("background-order")
+        button("Second reading").tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second reading'")).firstMatch.waitForExistence(timeout: 5)
+            || any("Do first", contains: true).value as? String == "Second reading")
+        kindSwitch("Spoiler check").press(forDuration: 1.2)
+        button("Do this first").tap()
+        kindSwitch("Spoiler check").press(forDuration: 1.2)
+        button("Usual order").tap()
+    }
+
+    func testBackgroundShareAndOlderServer() {
+        launch("healthy")
+        tab("AI")
+        button("Use Gemini").tap()
+        XCTAssertTrue(app.buttons["Use Local"].waitForExistence(timeout: 12))
+        reach(any("71%", contains: true), "the share of 5 hours")
+        see("240 answers, 31 for everything else")
+        snap("background-share")
+        launch("healthy,older")
+        tab("AI")
+        see("Local")
+        for _ in 0..<3 { app.swipeUp() }
+        XCTAssertFalse(any("Background work").exists)
+        snap("ai-older-server")
+    }
+
     // MARK: Links
 
     func testLinks() {
@@ -487,6 +603,10 @@ final class EveryButtonTests: XCTestCase {
         see("Local")
         sleep(1)
         snap("ai-\(suffix)")
+        for part in ["speed", "kinds"] {
+            app.swipeUp()
+            snap("background-\(part)-\(suffix)")
+        }
     }
 
     func testDark() {
@@ -536,6 +656,10 @@ final class EveryButtonTests: XCTestCase {
         title("AI")
         sleep(1)
         snap("ai-largest")
+        for part in 1...4 {
+            app.swipeUp()
+            snap("background-largest-\(part)")
+        }
     }
 
     /// Apple's own checks: contrast, clipped text, small targets, missing labels.

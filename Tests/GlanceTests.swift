@@ -753,3 +753,103 @@ final class GlanceTests: XCTestCase {
         XCTAssertEqual(film.tooLarge, "film.mov")
     }
 }
+
+// MARK: Background work
+
+extension GlanceTests {
+    private func kind(_ id: String, in store: BackgroundStore) throws -> BackgroundWork.Kind {
+        try XCTUnwrap(store.work?.work.first { $0.id == id })
+    }
+
+    func testBackgroundWorkShowsAChangeAtOnce() async throws {
+        let store = BackgroundStore()
+        await store.load()
+        XCTAssertEqual(store.mode, "even")
+        XCTAssertEqual(store.first, "")
+        store.setMode("wild", lasting: "1h")
+        store.turn(try kind("second", in: store), on: false)
+        store.putFirst("spoilers")
+        XCTAssertEqual(store.mode, "wild")
+        XCTAssertFalse(store.isOn(try kind("second", in: store)))
+        XCTAssertEqual(store.first, "spoilers")
+        XCTAssertEqual(store.work?.mode, "even", "the server has not answered yet")
+        try await wait("all three confirmed") { store.work?.first == "spoilers" }
+        XCTAssertEqual(store.work?.mode, "wild")
+        XCTAssertEqual(store.work?.modeBefore, "even")
+        XCTAssertNotNil(store.work?.until)
+        XCTAssertFalse(try kind("second", in: store).on)
+        XCTAssertFalse(store.changingMode)
+        XCTAssertEqual(store.refusals, [:])
+    }
+
+    func testBackgroundWorkGoesBackWhenRefused() async throws {
+        let store = BackgroundStore()
+        await store.load()
+        store.turn(try kind("timeline", in: store), on: true)
+        XCTAssertTrue(store.isOn(try kind("timeline", in: store)))
+        try await wait("refused") { store.refused == 1 }
+        let timeline = try kind("timeline", in: store)
+        XCTAssertFalse(store.isOn(timeline))
+        XCTAssertEqual(store.refusal(of: timeline), "The book server is not answering.")
+        // pressed twice: only the last counts, and an old reason goes
+        let second = try kind("second", in: store)
+        store.turn(second, on: false)
+        store.turn(second, on: true)
+        XCTAssertTrue(store.isOn(second))
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertTrue(store.isOn(try kind("second", in: store)))
+    }
+
+    /// The change was made, only its answer got lost.
+    func testBackgroundWorkAfterALostAnswer() async throws {
+        let server = SampleServer()
+        var reachable = true
+        APIClient.stand = { request in
+            if request.httpMethod == "POST" {
+                _ = try await server.answer(request)
+                throw APIError.transport("The connection was lost.", .networkConnectionLost)
+            }
+            guard reachable else { throw APIError.transport("The request timed out.", .timedOut) }
+            return try await server.answer(request)
+        }
+        let store = BackgroundStore()
+        await store.load()
+        store.setMode("wild", lasting: "1h")
+        try await wait("asked how things are") { !store.changingMode }
+        XCTAssertEqual(store.mode, "wild")
+        XCTAssertEqual(store.refusals, [:])
+        reachable = false
+        store.setMode("off")
+        try await wait("nobody answers") { store.refused == 1 }
+        XCTAssertEqual(store.refusals[BackgroundStore.modeKey], "It may not have changed. The connection was lost.")
+    }
+
+    func testAnOlderServerHasNoBackgroundWork() async throws {
+        SampleMode.words = ["older"]
+        let store = BackgroundStore()
+        await store.load()
+        XCTAssertTrue(store.unsupported)
+        XCTAssertNil(store.work)
+        XCTAssertNil(store.loadError)
+    }
+
+    func testBackgroundWorkInWords() async throws {
+        let store = BackgroundStore()
+        await store.load()
+        let count = 1204.formatted(), all = 3120.formatted()
+        XCTAssertEqual(try kind("second", in: store).progress, "\(count) of \(all) · 3 couldn’t be written")
+        XCTAssertEqual(try kind("recaps", in: store).progress, "\(all) done")
+        XCTAssertEqual(try kind("next", in: store).progress, "Up to date")
+        XCTAssertNil(try kind("next", in: store).fraction)
+        XCTAssertEqual(try kind("moods", in: store).progress, "40 of 71 · Off in the settings of the books app")
+        let status = try await AppSettings.shared.client.ai()
+        XCTAssertEqual(status.choices.first { $0.id == "gemini" }?.shares.map(\.background?.percent), [71, 88])
+        XCTAssertEqual(status.choices.first { $0.id == "claude" }?.shares.count, 0, "a gateway that can't tell")
+        // the least a server may send
+        let least = #"{"mode":"off","line":"Off","modes":[],"work":[{"id":"a","name":"A","on":true}]}"#
+        let work = try APIClient.decode(BackgroundWork.self, from: Data(least.utf8))
+        XCTAssertNil(work.work[0].progress)
+        let body = try JSONEncoder().encode(BackgroundChange(mode: "wild", lasting: "1h"))
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["mode": "wild", "for": "1h"])
+    }
+}

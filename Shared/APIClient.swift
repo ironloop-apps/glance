@@ -168,6 +168,16 @@ struct APIClient {
         return try Self.decode(AIStatus.self, from: data)
     }
 
+    func background() async throws -> BackgroundWork {
+        try await get("/api/v1/ai/background")
+    }
+
+    /// One change; the answer is how things are after it.
+    func changeBackground(_ change: BackgroundChange) async throws -> BackgroundWork {
+        let data = try await send(path: "/api/v1/ai/background", method: "POST", body: try JSONEncoder().encode(change))
+        return try Self.decode(BackgroundWork.self, from: data)
+    }
+
     private func get<T: Decodable>(_ path: String) async throws -> T {
         let data = try await send(path: path, method: "GET")
         return try Self.decode(T.self, from: data)

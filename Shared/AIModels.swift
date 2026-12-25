@@ -23,12 +23,27 @@ struct AIChoice: Decodable, Identifiable {
     var quotas: [AIQuota] { quota ?? [] }
     /// The limit closest to running out.
     var tightest: AIQuota? { quotas.max { $0.usedPercent < $1.usedPercent } }
+    /// The limits the server tells background work's part of, each name once.
+    var shares: [AIQuota] {
+        var seen = Set<String>()
+        return quotas.filter { $0.background != nil && seen.insert($0.label).inserted }
+    }
+}
+
+/// Of what the apps at home asked since a limit was last reset.
+struct AIShare: Decodable {
+    let percent: Int
+    /// Answers for background work, and for everything else.
+    let answers: Int
+    let others: Int
 }
 
 struct AIQuota: Decodable, Identifiable {
     let label: String
     let usedPercent: Double
     let resetsAt: Date?
+    /// The part background work had in it. Nil when the server can't tell.
+    let background: AIShare?
 
     var id: String { label }
     var fraction: Double { min(max(usedPercent / 100, 0), 1) }

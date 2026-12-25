@@ -121,6 +121,14 @@ after the server says so. A refusal stays in that card in the server's words unt
 try. If the phone loses the connection midway it asks the server who is active before
 calling it a failure. Order never changes, so a card does not jump under the finger.
 
+## Background work
+
+What the server writes on its own with the spare allowance, below the assistants because it
+uses what is left of them. One control for how fast, one line for what it is doing or why it
+waits. A switch moves at once and goes back, with the reason in its row, when the server
+refuses. "Wild" always asks for how long, and the dial goes back when nothing is chosen.
+Finished kinds are folded; the order is one menu, not a button in every row.
+
 ## Rules
 
 - Colour means state: red broken, orange soon broken, green finished. Tint means pressable.

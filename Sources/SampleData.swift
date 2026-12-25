@@ -95,8 +95,35 @@ enum SampleData {
       "provider": "local",
       "choices": [
         {"id":"local","label":"Local","available":true,"model":"small-model","detail":"","today":12,"quota":[]},
-        {"id":"gemini","label":"Gemini","available":true,"model":"fast-model-2.5-flash-lite-preview","detail":"","today":3,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z"},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z"}]},
+        {"id":"gemini","label":"Gemini","available":true,"model":"fast-model-2.5-flash-lite-preview","detail":"","today":3,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z","background":{"percent":71,"answers":240,"others":31}},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z","background":{"percent":88,"answers":3120,"others":402}}]},
         {"id":"claude","label":"Claude","available":true,"model":"strong-model","detail":"","today":0,"quota":[{"label":"5 hours","usedPercent":62,"resetsAt":"2026-10-03T14:40:00Z"},{"label":"Week","usedPercent":91,"resetsAt":"2026-10-08T09:00:00Z"}]}
+      ]
+    }
+    """
+
+    static let backgroundJSON = """
+    {
+      "mode": "even",
+      "state": "writing",
+      "line": "Writing 2 at a time · 140 done in the last hour",
+      "modes": [
+        {"id":"off","name":"Off","detail":"Nothing is written ahead."},
+        {"id":"easy","name":"Easy","detail":"Only while hardly anything else uses the limits."},
+        {"id":"even","name":"Even","detail":"Spread out, so the limits last."},
+        {"id":"wild","name":"Wild","detail":"Full speed until the limit is used up, and again after it resets."}
+      ],
+      "wildFor": [
+        {"id":"1h","name":"1 hour"},
+        {"id":"reset","name":"Until the 5-hour limit resets"},
+        {"id":"stop","name":"Until I stop it"}
+      ],
+      "work": [
+        {"id":"recaps","name":"Chapter recaps","detail":"What happened in each chapter, ready before you get there.","on":true,"canLead":true,"total":3120,"done":3120,"finished":true},
+        {"id":"second","name":"Second reading","detail":"Reads the notes against the book again and corrects them.","on":true,"canLead":true,"total":3120,"done":1204,"failed":3,"finished":false},
+        {"id":"spoilers","name":"Spoiler check","detail":"Takes out whatever the book has not told yet at that point.","on":true,"canLead":true,"total":3191,"done":88,"finished":false},
+        {"id":"timeline","name":"Timeline","detail":"Puts events in order, for books that jump in time.","on":false,"canLead":true,"total":71,"done":12,"finished":false},
+        {"id":"moods","name":"Moods and themes","detail":"For picking a book by mood.","on":false,"locked":true,"total":71,"done":40,"finished":false,"note":"Off in the settings of the books app"},
+        {"id":"next","name":"What to read next","detail":"Ranks the unread books you have, once a day.","on":true,"total":0,"done":41,"finished":true}
       ]
     }
     """

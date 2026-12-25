@@ -12,7 +12,11 @@ Four tabs; the reasons are in [redesign.md](redesign.md).
   "Apps". Swiping one right, or touching and holding it, puts it on Home.
 - **Watch**: one pick for tonight, then the library and what could be requested.
 - **AI**: which provider answers for every app at home, quota per provider, switching.
-  Uses `GET /api/v1/ai` and `POST /api/v1/ai/provider`.
+  Uses `GET /api/v1/ai` and `POST /api/v1/ai/provider`. Under it the background work, what
+  the server writes on its own: Off, Easy, Even or Wild (which asks for how long), what it is
+  doing now, a switch for each kind with its progress, which goes first, and its part of the
+  limits. `GET` and `POST /api/v1/ai/background`; all names and numbers are the server's, and
+  a server without it shows nothing.
 - **Settings**: from the gear on Home.
 
 A running action, or the result it just had, is in the bar above the tabs on every tab. Links `glance://action/<id>` only ask; they never run anything.

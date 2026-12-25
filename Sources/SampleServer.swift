@@ -16,6 +16,7 @@ actor SampleServer {
     private var ends: [String: (at: Date, ok: Bool)] = [:]
     private var made = 0
     private var ai = SampleData.object(SampleData.aiJSON)
+    private var background = SampleData.object(SampleData.backgroundJSON)
     private var watch = SampleData.object(SampleData.watchNextJSON)
     private var picksDone: Date?
     private var filterPaused = false
@@ -68,6 +69,14 @@ actor SampleServer {
             }
             ai["provider"] = body["provider"]
             return json(ai)
+        case (_, "/api/v1/ai/background") where SampleMode.has("older"): return text(404, "404 page not found")
+        case ("GET", "/api/v1/ai/background"): return json(background)
+        case ("POST", "/api/v1/ai/background"):
+            try await pause(0.5)
+            // this one it can't change
+            if body["work"] as? String == "timeline" { return json(["error": "the book server is not answering"], code: 502) }
+            changeBackground(body)
+            return json(background)
         default:
             return try await more(request.httpMethod ?? "GET", path, parts, body)
         }
@@ -112,6 +121,24 @@ actor SampleServer {
     }
 
     // MARK: State
+
+    private func changeBackground(_ change: Object) {
+        if let mode = change["mode"] as? String {
+            background["modeBefore"] = mode == "wild" ? background["mode"] : nil
+            background["until"] = change["for"] as? String == "1h" ? Date.iso8601Plain.string(from: Date().addingTimeInterval(3600)) : nil
+            background["mode"] = mode
+            let now = ["off": ("off", "Nothing is written ahead"), "easy": ("waiting", "Waiting: the limits are in use"),
+                       "wild": ("writing", "Writing 14 at a time · 140 done in the last hour")]
+            (background["state"], background["line"]) = now[mode] ?? ("writing", "Writing 2 at a time · 140 done in the last hour")
+        }
+        background["work"] = (background["work"] as? [Object] ?? []).map { kind -> Object in
+            var kind = kind
+            let id = kind["id"] as? String
+            if change["work"] as? String == id { kind["on"] = change["on"] }
+            if let first = change["first"] as? String { kind["first"] = first == id }
+            return kind
+        }
+    }
 
     private func status() -> Object {
         var out = SampleData.object(SampleData.json)

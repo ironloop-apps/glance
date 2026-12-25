@@ -1,0 +1,222 @@
+import SwiftUI
+
+/// The sections for the server's background work, under the assistants: how fast it
+/// goes, what it writes, and its part of the limits.
+struct BackgroundSections: View {
+    let store: BackgroundStore
+    /// Who answers now.
+    let assistant: AIChoice?
+
+    /// Wild is chosen, but not yet for how long.
+    @State private var asking = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if let work = store.work {
+            speed(work)
+            kinds(work)
+            share
+        } else if !store.unsupported, let error = store.loadError {
+            Section("Background work") {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                RetryButton { await store.load() }
+            }
+        }
+    }
+
+    // MARK: How fast
+
+    private func speed(_ work: BackgroundWork) -> some View {
+        Section {
+            dial(work)
+                .confirmationDialog("Go wild for how long?", isPresented: $asking, titleVisibility: .visible) {
+                    ForEach(work.wildFor ?? []) { length in
+                        Button(length.name) { store.setMode(BackgroundStore.wild, lasting: length.id) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
+            now(work)
+            if work.mode == BackgroundStore.wild, store.mode == BackgroundStore.wild {
+                LabeledContent("Ends") {
+                    Button(ends(work)) { asking = true }.multilineTextAlignment(.trailing)
+                }
+            }
+            if let refusal = store.refusals[BackgroundStore.modeKey] { Refusal(text: refusal) }
+        } header: {
+            Text("Background work")
+        } footer: {
+            Text(work.modes.first { $0.id == shownMode }?.detail ?? "")
+        }
+    }
+
+    /// The dial stands on Wild while it asks, and goes back when nothing is chosen.
+    private var shownMode: String { asking ? BackgroundStore.wild : store.mode }
+
+    @ViewBuilder
+    private func dial(_ work: BackgroundWork) -> some View {
+        let picker = Picker("Speed", selection: Binding(get: { shownMode }, set: { choose($0, work) })) {
+            ForEach(work.modes) { Text($0.name).tag($0.id) }
+        }
+        // four words side by side don't fit in the largest sizes
+        if typeSize.isAccessibilitySize {
+            picker.pickerStyle(.menu)
+        } else {
+            picker.pickerStyle(.segmented).labelsHidden()
+        }
+    }
+
+    private func choose(_ mode: String, _ work: BackgroundWork) {
+        guard mode != store.mode else { return }
+        if mode == BackgroundStore.wild, work.wildFor?.isEmpty == false {
+            asking = true
+        } else {
+            store.setMode(mode)
+        }
+    }
+
+    private func now(_ work: BackgroundWork) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(work.line)
+                if let resumes = work.resumesAt, resumes > Date() {
+                    Text("Resumes \(DateText.inline(resumes))").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        } icon: {
+            Image(systemName: symbol(work.state)).foregroundStyle(.secondary)
+        }
+        // what it says is about the mode before, until the server answers
+        .opacity(store.changingMode ? 0.4 : 1)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func symbol(_ state: String?) -> String {
+        switch state {
+        case "writing": "pencil.line"
+        case "waiting": "clock"
+        case "off", "stopping": "pause.circle"
+        case "done": "checkmark.circle"
+        default: "info.circle"
+        }
+    }
+
+    private func ends(_ work: BackgroundWork) -> String {
+        guard let until = work.until else { return "When you stop it" }
+        let time = DateText.moment(until)
+        guard let after = work.name(of: work.modeBefore) else { return time }
+        return "\(time), then \(after)"
+    }
+
+    // MARK: What it writes
+
+    private func kinds(_ work: BackgroundWork) -> some View {
+        let open = work.work.filter { !$0.isFinished }
+        let finished = work.work.filter(\.isFinished)
+        let leaders = open.filter { $0.canLead == true && (store.isOn($0) || $0.id == store.first) }
+        return Section {
+            if leaders.count > 1 { order(leaders) }
+            if let refusal = store.refusals[BackgroundStore.firstKey] { Refusal(text: refusal) }
+            ForEach(open) { KindRow(kind: $0, store: store) }
+            if !finished.isEmpty { fold(finished) }
+        } header: {
+            Text("What it writes")
+        } footer: {
+            Text("Turning one off keeps everything already written.")
+        }
+    }
+
+    private func order(_ leaders: [BackgroundWork.Kind]) -> some View {
+        let first = leaders.contains(where: { $0.id == store.first }) ? store.first : ""
+        return Picker("Do first", selection: Binding(get: { first }, set: { store.putFirst($0) })) {
+            Text("Usual order").tag("")
+            ForEach(leaders) { Text($0.name).tag($0.id) }
+        }
+        .pickerStyle(.menu)
+    }
+
+    private func fold(_ finished: [BackgroundWork.Kind]) -> some View {
+        DisclosureGroup {
+            ForEach(finished) { KindRow(kind: $0, store: store) }
+        } label: {
+            LabeledContent("Finished", value: finished.count.formatted())
+        }
+    }
+
+    // MARK: Its part of the limits
+
+    @ViewBuilder
+    private var share: some View {
+        if let assistant, !assistant.shares.isEmpty {
+            Section {
+                ForEach(assistant.shares) { ShareRow(limit: $0) }
+            } header: {
+                Text("Used by background work")
+            } footer: {
+                Text("Its part of what \(assistant.label) did for the apps at home since each limit was last reset. Use anywhere else isn’t counted.")
+            }
+        }
+    }
+}
+
+private struct Refusal: View {
+    let text: String
+
+    var body: some View {
+        Text("Not changed. \(text)").font(.subheadline).foregroundStyle(.red)
+    }
+}
+
+private struct KindRow: View {
+    let kind: BackgroundWork.Kind
+    let store: BackgroundStore
+
+    private var isFirst: Bool { store.first == kind.id }
+    private var canGoFirst: Bool { kind.canLead == true && !kind.isFinished && store.isOn(kind) }
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { store.isOn(kind) }, set: { store.turn(kind, on: $0) })) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(kind.name)
+                if let detail = kind.detail, !detail.isEmpty {
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let progress = kind.progress {
+                    Text(progress).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                if let fraction = kind.fraction, !kind.isFinished, store.isOn(kind) {
+                    ProgressView(value: fraction).tint(AreaColor.ai).accessibilityHidden(true)
+                }
+                if let refusal = store.refusal(of: kind) { Refusal(text: refusal) }
+            }
+        }
+        .disabled(kind.locked == true)
+        .swipeActions(edge: .leading) { if canGoFirst { orderButton } }
+        .contextMenu { if canGoFirst { orderButton } }
+    }
+
+    private var orderButton: some View {
+        Button(isFirst ? "Usual order" : "Do this first", systemImage: isFirst ? "arrow.uturn.backward" : "arrow.up.to.line") {
+            store.putFirst(isFirst ? "" : kind.id)
+        }
+        .tint(.accentColor)
+    }
+}
+
+private struct ShareRow: View {
+    let limit: AIQuota
+
+    var body: some View {
+        if let share = limit.background {
+            VStack(alignment: .leading, spacing: 1) {
+                EdgePair(leading: limit.label, trailing: share.answers + share.others == 0 ? "–" : "\(share.percent)%")
+                Text(counts(share)).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func counts(_ share: AIShare) -> String {
+        if share.answers + share.others == 0 { return "No answers yet" }
+        return "\(share.answers.formatted()) \(share.answers == 1 ? "answer" : "answers"), \(share.others.formatted()) for everything else"
+    }
+}
