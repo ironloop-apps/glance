@@ -329,6 +329,7 @@ final class GlanceTests: XCTestCase {
         let server = SampleServer()
         var jobsAnswer: Result<[[String: Any]], Error>?
         var runAnswer: Result<[String: Any], Error>?
+        var jobAnswer: [String: Any]?
         APIClient.stand = { request in
             let path = request.url?.path ?? ""
             if request.httpMethod == "POST", path.hasPrefix("/api/v1/actions/"), let runAnswer {
@@ -338,6 +339,9 @@ final class GlanceTests: XCTestCase {
             if path == "/api/v1/jobs", let jobsAnswer {
                 let data = try JSONSerialization.data(withJSONObject: ["jobs": try jobsAnswer.get()])
                 return (data, 200)
+            }
+            if path == "/api/v1/jobs/j-stale-ext", let jobAnswer {
+                return (try JSONSerialization.data(withJSONObject: jobAnswer), 200)
             }
             return try await server.answer(request)
         }
@@ -386,20 +390,59 @@ final class GlanceTests: XCTestCase {
             "started_at": Date.iso8601Plain.string(from: Date().addingTimeInterval(-120)),
         ]
         runAnswer = .failure(APIError.transport("timed out", .timedOut))
+        jobAnswer = staleExternal
         jobsAnswer = .success([secondJob, firstJob, staleExternal])
         store.run(action)
-        try await wait("third run uncertain") { !store.isRunning(action.id) && store.uncertain.contains(action.id) }
+        try await wait("third run uncertain") { store.uncertain.contains(action.id) }
         XCTAssertEqual(store.errors[action.id], "No answer from the server; it may have started.")
         XCTAssertEqual(store.results[action.id]?.id, "j-second")
         XCTAssertEqual(store.announced?.state, .unknown)
         XCTAssertEqual(store.announced?.uncertain, true)
 
-        // A later refresh while uncertain still must not mistake the stale running job for this start
+        // A later refresh shows the older run as going, so the button is blocked, but it does not answer
+        // whether this start got through
         await store.load()
-        XCTAssertFalse(store.isRunning(action.id))
+        XCTAssertTrue(store.isRunning(action.id))
         XCTAssertTrue(store.uncertain.contains(action.id))
         XCTAssertEqual(store.errors[action.id], "No answer from the server; it may have started.")
         XCTAssertEqual(store.results[action.id]?.id, "j-second")
+
+        // The older run ends: still unknown, and nothing is announced as this tap's result
+        var ended = staleExternal
+        ended["state"] = "succeeded"
+        ended["ended_at"] = Date.iso8601Plain.string(from: Date())
+        jobsAnswer = .success([ended])
+        jobAnswer = ended
+        try await wait("older run ends") { !store.isRunning(action.id) }
+        await store.load()
+        XCTAssertTrue(store.uncertain.contains(action.id))
+        XCTAssertEqual(store.results[action.id]?.id, "j-second")
+        XCTAssertEqual(store.announced?.uncertain, true)
+    }
+
+    func testStartFinishedDuringRecoveryIsFoundWithoutAnEarlierList() async throws {
+        let server = SampleServer()
+        var jobsAnswer: Result<[[String: Any]], Error> = .failure(APIError.transport("timed out", .timedOut))
+        APIClient.stand = { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path.hasPrefix("/api/v1/actions/") {
+                throw APIError.server(504, nil)
+            }
+            if path == "/api/v1/jobs" {
+                return (try JSONSerialization.data(withJSONObject: ["jobs": try jobsAnswer.get()]), 200)
+            }
+            return try await server.answer(request)
+        }
+        let store = ActionsStore(recoverPolls: 1, recoverInterval: .milliseconds(20), followInterval: .milliseconds(20))
+        await store.load()
+        let action = try XCTUnwrap(store.actions.first { $0.id == "filter-resume" })
+        let now = Date.iso8601Plain.string(from: Date())
+        jobsAnswer = .success([["id": "j-quick", "action": action.id, "state": "succeeded", "started_at": now, "ended_at": now]])
+        store.run(action)
+        try await wait("quick run is found") { store.results[action.id]?.id == "j-quick" }
+        XCTAssertFalse(store.uncertain.contains(action.id))
+        XCTAssertFalse(store.isRunning(action.id))
+        XCTAssertNil(store.errors[action.id])
     }
 
     func testUncertainStartPollsAndAdoptsLateFinishedRun() async throws {

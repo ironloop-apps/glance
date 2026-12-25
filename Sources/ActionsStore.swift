@@ -48,6 +48,8 @@ final class ActionsStore {
     private(set) var uncertain: Set<String> = []
     /// Earliest start time (`tapTime - 60s`) allowed when adopting a run for an uncertain action.
     private var uncertainSince: [String: Date] = [:]
+    /// Runs already known at that tap: none of them is the one that was started.
+    private var uncertainKnown: [String: Set<String>] = [:]
     /// The run that just ended; drives the haptic.
     private(set) var finished: Job?
     /// Counts runs that could not start, for the haptic.
@@ -58,8 +60,6 @@ final class ActionsStore {
     private var told: Set<String> = []
     /// Runs already seen in this session, so an older one is never taken for a new start.
     private var knownJobIDs: Set<String> = []
-    /// False until the server's recent list has answered at least once.
-    private var hasLoadedRecent = false
     /// Running jobs whose per-job payload couldn't be read, so reloading doesn't loop on them.
     private var unreadableJobs: Set<String> = []
     /// Orders overlapping recent-job loads so an older answer never overwrites a newer one.
@@ -229,7 +229,6 @@ final class ActionsStore {
         }
         guard sequence > latestRecentSequence else { return .loaded }
         latestRecentSequence = sequence
-        hasLoadedRecent = true
         let priorKnown = knownJobIDs
         recent = list.jobs
         knownJobIDs.formUnion(recent.map(\.id))
@@ -252,6 +251,10 @@ final class ActionsStore {
             } else if let done = finishedByID[tracked.id] {
                 running.removeValue(forKey: action)
                 unreadableJobs.remove(done.id)
+                if predatesUncertainStart(done) {
+                    told.insert(done.id)
+                    continue
+                }
                 settle(action)
                 results[action] = done
                 finished = done
@@ -263,13 +266,20 @@ final class ActionsStore {
 
         // runs started before this launch, or from somewhere else
         for job in recent where job.isRunning && !isRunning(job.action) && !told.contains(job.id) {
-            if uncertain.contains(job.action),
-               job.startedAt < (uncertainSince[job.action] ?? .distantFuture) {
+            if predatesUncertainStart(job) {
+                // another run of it is going: the button stays blocked, the open question stays open
+                running.updateValue(job, forKey: job.action)
+                if unreadableJobs.contains(job.id) {
+                    Task { await followViaRecent(job) }
+                } else {
+                    Task { await follow(job) }
+                }
                 continue
             }
             if unreadableJobs.contains(job.id) {
                 if uncertain.remove(job.action) != nil {
                     uncertainSince.removeValue(forKey: job.action)
+                    uncertainKnown.removeValue(forKey: job.action)
                     errors[job.action] = nil
                 }
                 running.updateValue(job, forKey: job.action)
@@ -290,7 +300,7 @@ final class ActionsStore {
         // an uncertain start has appeared already finished
         for job in recent.filter({ !$0.isRunning }).sorted(by: { $0.startedAt > $1.startedAt }) {
             guard uncertain.contains(job.action),
-                  !priorKnown.contains(job.id),
+                  !(uncertainKnown[job.action] ?? priorKnown).contains(job.id),
                   job.startedAt >= (uncertainSince[job.action] ?? .distantFuture) else { continue }
             unreadableJobs.remove(job.id)
             settle(job.action)
@@ -309,6 +319,8 @@ final class ActionsStore {
         }
         for job in recent.filter({ !$0.isRunning && !isRunning($0.action) && ($0.endedAt ?? .distantPast) > seenUntil })
             .sorted(by: { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) }) {
+            // the end of an older run must not replace "may have started"
+            if predatesUncertainStart(job) { continue }
             announce(job)
         }
         return .loaded
@@ -326,7 +338,6 @@ final class ActionsStore {
         running.updateValue(nil, forKey: action.id)
         settle(action.id)
         if showOutput { show(action.id) }
-        let hadRecent = hasLoadedRecent
         let knownIDs = knownJobIDs
         Task {
             do {
@@ -348,7 +359,15 @@ final class ActionsStore {
                     action.id,
                     cutoff: cutoff,
                     knownIDs: knownIDs,
-                    hadRecent: hadRecent,
+                    showOutput: showOutput,
+                    message: "No answer from the server; it may have started."
+                )
+            } catch APIError.server(let status, nil) where [502, 503, 504].contains(status) {
+                // no words of its own: a gateway in front of the server gave up, and the request may have got through
+                await recoverStart(
+                    action.id,
+                    cutoff: cutoff,
+                    knownIDs: knownIDs,
                     showOutput: showOutput,
                     message: "No answer from the server; it may have started."
                 )
@@ -357,7 +376,6 @@ final class ActionsStore {
                     action.id,
                     cutoff: cutoff,
                     knownIDs: knownIDs,
-                    hadRecent: hadRecent,
                     showOutput: showOutput,
                     message: "The server's answer wasn't understood; it may have started."
                 )
@@ -377,7 +395,6 @@ final class ActionsStore {
         _ actionID: String,
         cutoff: Date,
         knownIDs: Set<String>,
-        hadRecent: Bool,
         showOutput: Bool,
         message: String
     ) async {
@@ -403,10 +420,9 @@ final class ActionsStore {
                 await follow(live)
                 return
             }
-            if hadRecent,
-               let done = recent.filter({
-                   $0.action == actionID && !$0.isRunning && !knownIDs.contains($0.id) && $0.startedAt >= cutoff
-               }).max(by: { $0.startedAt < $1.startedAt }) {
+            if let done = recent.filter({
+                $0.action == actionID && !$0.isRunning && !knownIDs.contains($0.id) && $0.startedAt >= cutoff
+            }).max(by: { $0.startedAt < $1.startedAt }) {
                 running.removeValue(forKey: actionID)
                 results[actionID] = done
                 finished = done
@@ -416,7 +432,7 @@ final class ActionsStore {
             if recentStatus == .unsupported { break }
         }
         running.removeValue(forKey: actionID)
-        markUncertain(actionID, cutoff: cutoff, with: message)
+        markUncertain(actionID, cutoff: cutoff, knownIDs: knownIDs, with: message)
     }
 
     func show(_ id: String) {
@@ -433,11 +449,25 @@ final class ActionsStore {
             }
             knownJobIDs.insert(done.id)
             running.removeValue(forKey: job.action)
-            settle(job.action)
-            results[job.action] = done
-            finished = done
-            announce(done, followed: true)
+            if predatesUncertainStart(done) {
+                told.insert(done.id)
+            } else {
+                settle(job.action)
+                results[job.action] = done
+                finished = done
+                announce(done, followed: true)
+            }
         } catch {
+            if predatesUncertainStart(job) {
+                if case APIError.unreadable = error {
+                    unreadableJobs.insert(job.id)
+                    await followViaRecent(job)
+                } else {
+                    running.removeValue(forKey: job.action)
+                }
+                await load()
+                return
+            }
             if case APIError.unreadable = error {
                 unreadableJobs.insert(job.id)
                 lost.insert(job.action)
@@ -530,9 +560,10 @@ final class ActionsStore {
     }
 
     @MainActor
-    private func markUncertain(_ action: String, cutoff: Date, with message: String) {
+    private func markUncertain(_ action: String, cutoff: Date, knownIDs: Set<String>, with message: String) {
         uncertain.insert(action)
         uncertainSince[action] = cutoff
+        uncertainKnown[action] = knownIDs
         errors[action] = message
         if shown?.id != action { show(Notice(action: action, state: .unknown, uncertain: true)) }
     }
@@ -543,6 +574,13 @@ final class ActionsStore {
         lost.remove(action)
         uncertain.remove(action)
         uncertainSince.removeValue(forKey: action)
+        uncertainKnown.removeValue(forKey: action)
+    }
+
+    /// True for a run that began before a tap whose outcome is still unknown, so it can't be that tap's run.
+    private func predatesUncertainStart(_ job: Job) -> Bool {
+        guard uncertain.contains(job.action), let since = uncertainSince[job.action] else { return false }
+        return job.startedAt < since
     }
 
     /// A run followed to its end is always news; the server's clock may be behind this one's.
