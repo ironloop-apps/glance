@@ -46,7 +46,10 @@ struct RootView: View {
 
     @Environment(\.scenePhase) private var scenePhase
 
-    var body: some View {
+    // In three parts: as one chain the compiler gives up on it.
+    var body: some View { withAlerts }
+
+    private var tabs: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: AppTab.home) {
                 NavigationStack(path: $homePath) {
@@ -54,14 +57,7 @@ struct RootView: View {
                              showingSettings: $showingSettings, settingsEdited: $settingsEdited,
                              open: { if homePath.last != $0 { homePath.append($0) } },
                              openAI: { tab = .ai },
-                             settingsClosed: {
-                                 let now = AppSettings.shared.connection
-                                 if now.sideloadURL != apps.server.sideloadURL || now.sideloadKey != apps.server.sideloadKey {
-                                     apps.cancelUpdates()
-                                     apps = SideloadStore(server: now)
-                                 }
-                                 settingsClosed()
-                             })
+                             settingsClosed: closeSettings)
                 }
             }
             Tab("Actions", systemImage: "bolt", value: AppTab.actions) {
@@ -76,6 +72,10 @@ struct RootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .modifier(RunAccessory(store: actions))
+    }
+
+    private var withWork: some View {
+        tabs
         .whileVisible { await status.run() }
         .autoRefresh(every: .seconds(60)) { await actions.load() }
         // quota moves slowly; the AI tab itself asks more often
@@ -96,54 +96,26 @@ struct RootView: View {
             if newTab != .actions { pendingLink = nil }
         }
         .task(id: PendingLinkKey(link: pendingLink, loaded: actions.loaded, covered: covered)) {
-            guard let pending = pendingLink else { return }
-            let remaining = 60 - Date().timeIntervalSince(pending.receivedAt)
-            guard remaining > 0 else {
-                pendingLink = nil
-                return
-            }
-            if actions.loaded, !covered {
-                try? await Task.sleep(for: .milliseconds(700))
-                guard !Task.isCancelled, pendingLink == pending else { return }
-                guard Date().timeIntervalSince(pending.receivedAt) < 60 else {
-                    pendingLink = nil
-                    return
-                }
-                pendingLink = nil
-                tab = .actions
-                ask(about: pending.id)
-            } else {
-                try? await Task.sleep(for: .seconds(remaining))
-                if !Task.isCancelled, pendingLink == pending {
-                    pendingLink = nil
-                }
-            }
+            await askPendingLink()
         }
         .sensoryFeedback(.error, trigger: actions.refused)
-        .sensoryFeedback(trigger: actions.finished?.id) { _, _ in
-            guard let state = actions.finished?.state else { return nil }
-            switch state {
-            case .succeeded: return .success
-            case .failed: return .error
-            case .running, .unknown: return nil
-            }
-        }
+        .sensoryFeedback(trigger: actions.finished?.id) { _, _ in finishFeedback }
+    }
+
+    private var withAlerts: some View {
+        withWork
         // Only for links, which have no button to anchor to; taps ask at their own row.
         .alert(
-            linked.map {
-                (actions.uncertain.contains($0.id) || actions.lost.contains($0.id))
-                    ? "It may already be running. Run again?" : "\($0.label)?"
-            } ?? "",
+            linkedTitle,
             isPresented: isPresent($linked),
             presenting: linked
         ) { action in
-            let mayBeRunning = actions.uncertain.contains(action.id) || actions.lost.contains(action.id)
-            Button(mayBeRunning ? "Run again" : action.label, role: action.isDestructive ? .destructive : nil) {
+            Button(mayBeRunning(action) ? "Run again" : action.label, role: action.isDestructive ? .destructive : nil) {
                 actions.run(action, showOutput: action.kind == "command")
             }
             Button("Cancel", role: .cancel) {}
         } message: { action in
-            if actions.uncertain.contains(action.id) || actions.lost.contains(action.id) {
+            if mayBeRunning(action) {
                 Text(action.description ?? action.label)
             } else if let description = action.description {
                 Text(description)
@@ -170,6 +142,54 @@ struct RootView: View {
         } message: { error in
             Text(error)
         }
+    }
+
+    private func closeSettings() {
+        let now = AppSettings.shared.connection
+        if now.sideloadURL != apps.server.sideloadURL || now.sideloadKey != apps.server.sideloadKey {
+            apps.cancelUpdates()
+            apps = SideloadStore(server: now)
+        }
+        settingsClosed()
+    }
+
+    private var finishFeedback: SensoryFeedback? {
+        switch actions.finished?.state {
+        case .succeeded?: return .success
+        case .failed?: return .error
+        case .running?, .unknown?, nil: return nil
+        }
+    }
+
+    private func mayBeRunning(_ action: HomelabAction) -> Bool {
+        actions.uncertain.contains(action.id) || actions.lost.contains(action.id)
+    }
+
+    private var linkedTitle: String {
+        guard let linked else { return "" }
+        return mayBeRunning(linked) ? "It may already be running. Run again?" : "\(linked.label)?"
+    }
+
+    /// Asks about a link's action once the list is there and nothing covers the screen, for a minute.
+    @MainActor
+    private func askPendingLink() async {
+        guard let pending = pendingLink else { return }
+        let remaining = 60 - Date().timeIntervalSince(pending.receivedAt)
+        guard remaining > 0 else {
+            pendingLink = nil
+            return
+        }
+        guard actions.loaded, !covered else {
+            try? await Task.sleep(for: .seconds(remaining))
+            if !Task.isCancelled, pendingLink == pending { pendingLink = nil }
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(700))
+        guard !Task.isCancelled, pendingLink == pending else { return }
+        pendingLink = nil
+        guard Date().timeIntervalSince(pending.receivedAt) < 60 else { return }
+        tab = .actions
+        ask(about: pending.id)
     }
 
     private struct RestartError: Equatable {
