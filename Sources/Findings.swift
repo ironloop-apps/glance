@@ -151,11 +151,24 @@ enum Findings {
             : Finding(id: "ai", level: .note, title: "\(name) \(Int(quota.usedPercent.rounded()))% used", detail: resets, target: .ai)]
     }
 
-    /// What the nightly check-up found that nobody has seen yet.
+    /// What the nightly check-up found that hasn't been seen here yet.
     private static func apps(_ new: [AppFinding]) -> [Finding] {
         guard let first = new.first else { return [] }
-        return [Finding(id: "checkup", level: .note, title: new.count == 1 ? "1 new finding in your apps" : "\(new.count) new findings in your apps",
-                        detail: first.title, target: .checkup)]
+        let lead = new.first(where: \.serious) ?? first
+        let serious = new.filter(\.serious).count
+        let title: String
+        if serious > 0 {
+            if new.count == 1 {
+                title = "1 serious finding in your apps"
+            } else if serious == new.count {
+                title = "\(new.count) serious findings in your apps"
+            } else {
+                title = "\(new.count) new findings in your apps, \(serious) serious"
+            }
+        } else {
+            title = new.count == 1 ? "1 new finding in your apps" : "\(new.count) new findings in your apps"
+        }
+        return [Finding(id: "checkup", level: .note, title: title, detail: lead.title, target: .checkup)]
     }
 
     private static func renewals(_ renewals: Renewals?, now: Date) -> [Finding] {

@@ -41,7 +41,9 @@ struct BackgroundSections: View {
                     Button(ends(work)) { asking = true }.multilineTextAlignment(.trailing)
                 }
             }
-            if let refusal = store.refusals[BackgroundStore.modeKey] { Refusal(text: refusal, old: store.changingMode) }
+            if let refusal = store.refusals[BackgroundStore.modeKey] {
+                Refusal(text: refusal, unsure: store.unsure.contains(BackgroundStore.modeKey), old: store.changingMode)
+            }
         } header: {
             Text("Background work")
         } footer: {
@@ -116,7 +118,9 @@ struct BackgroundSections: View {
         return Section {
             // whatever is on: a switch that took a row away made the list jump to its top
             if leaders.count > 1 { order(leaders.filter { store.isOn($0) }) }
-            if let refusal = store.refusals[BackgroundStore.firstKey] { Refusal(text: refusal, old: store.changingFirst) }
+            if let refusal = store.refusals[BackgroundStore.firstKey] {
+                Refusal(text: refusal, unsure: store.unsure.contains(BackgroundStore.firstKey), old: store.changingFirst)
+            }
             ForEach(open) { KindRow(kind: $0, store: store) }
             if !finished.isEmpty { fold(finished) }
         } header: {
@@ -161,11 +165,15 @@ struct BackgroundSections: View {
 
 struct Refusal: View {
     let text: String
+    var unsure = false
     /// It is being tried again: out of sight, but its place stays.
     let old: Bool
 
     var body: some View {
-        Text("Not changed. \(text)").font(.subheadline).foregroundStyle(.red).opacity(old ? 0 : 1)
+        Text(unsure ? "May not have changed: \(text)" : "Not changed. \(text)")
+            .font(.subheadline)
+            .foregroundStyle(.red)
+            .opacity(old ? 0 : 1)
     }
 }
 
@@ -190,7 +198,9 @@ private struct KindRow: View {
                 if let fraction = kind.fraction, !kind.isFinished {
                     ProgressView(value: fraction).tint(store.isOn(kind) ? AreaColor.ai : .gray).accessibilityHidden(true)
                 }
-                if let refusal = store.refusal(of: kind) { Refusal(text: refusal, old: store.isChanging(kind)) }
+                if let refusal = store.refusal(of: kind) {
+                    Refusal(text: refusal, unsure: store.isUnsure(kind), old: store.isChanging(kind))
+                }
             }
         }
         .disabled(kind.locked == true)

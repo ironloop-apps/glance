@@ -20,7 +20,7 @@ Four tabs; the reasons are in [redesign.md](redesign.md).
   server finds in our own apps at night. The same four modes, what it does or did last night,
   the findings, and each one with what happens, how to see it and the change, for "Want it" or
   "Not wanted". Those only mark a finding: nothing is built or released by itself. Home shows
-  a note while there are findings nobody has seen. `GET` and `POST /api/v1/checkup`,
+  a note while there are new findings you haven’t seen on this device. `GET` and `POST /api/v1/checkup`,
   `GET /api/v1/checkup/<id>`; link `glance://check-up`.
 - **Settings**: from the gear on Home.
 

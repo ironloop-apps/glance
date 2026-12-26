@@ -9,7 +9,7 @@ final class GlanceTests: XCTestCase {
     override func setUp() async throws {
         SampleMode.isEnabled = true
         SampleMode.words = []
-        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("pinnedActions") || key.hasPrefix("runsSeenUntil") || key.hasPrefix("checkupSeenUntil") { UserDefaults.standard.removeObject(forKey: key) }
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("pinnedActions") || key.hasPrefix("runsSeenUntil") || key.hasPrefix("checkupSeen") { UserDefaults.standard.removeObject(forKey: key) }
         let server = SampleServer()
         APIClient.stand = { try await server.answer($0) }
     }
@@ -827,7 +827,12 @@ extension GlanceTests {
         reachable = false
         store.setMode("off")
         try await wait("nobody answers") { store.refused == 1 }
-        XCTAssertEqual(store.refusals[BackgroundStore.modeKey], "It may not have changed. The connection was lost.")
+        XCTAssertEqual(store.refusals[BackgroundStore.modeKey], "The connection was lost.")
+        XCTAssertTrue(store.unsure.contains(BackgroundStore.modeKey))
+        // the change had been made: the next look says so, and the red line goes
+        reachable = true
+        await store.load()
+        XCTAssertEqual(store.refusals, [:])
     }
 
     func testAnOlderServerHasNoBackgroundWork() async throws {
@@ -874,7 +879,7 @@ extension GlanceTests {
         await store.load()
         let note = try XCTUnwrap(Findings.all(in: status, ai: nil, checkup: store.unseen).first { $0.target == .checkup })
         XCTAssertEqual(note.level, .note, "not a problem of the server")
-        XCTAssertEqual(note.title, "3 new findings in your apps")
+        XCTAssertEqual(note.title, "3 new findings in your apps, 1 serious")
         XCTAssertEqual(note.detail, "Undoing one tick removes the one before it too")
         store.markSeen()
         XCTAssertEqual(store.unseen.count, 0)
@@ -882,9 +887,18 @@ extension GlanceTests {
         await next.load()
         XCTAssertEqual(next.unseen.count, 0, "nor after the next launch")
         XCTAssertEqual(store.checkup?.progress, "68%")
+
+        // serious finding listed second still leads the note, and older-timestamped additions are unseen
+        let minor = AppFinding(id: "m1", app: "Reader", area: "Search", title: "Minor issue", kind: "Glitch",
+                               serious: false, state: "new", foundAt: Date(), hasFix: false)
+        let major = AppFinding(id: "m2", app: "Tasks", area: "Sync", title: "Major issue", kind: "Lost data",
+                               serious: true, state: "new", foundAt: Date().addingTimeInterval(-3600), hasFix: true)
+        let secondSerious = try XCTUnwrap(Findings.all(in: status, ai: nil, checkup: [minor, major]).first { $0.target == .checkup })
+        XCTAssertEqual(secondSerious.title, "2 new findings in your apps, 1 serious")
+        XCTAssertEqual(secondSerious.detail, "Major issue")
     }
 
-    func testCheckupChangesShowAtOnce() async throws {
+    func testCheckupDecisionsWaitForServerAndAreOneWay() async throws {
         let store = CheckupStore()
         await store.load()
         let tick = try appFinding("s1", in: store)
@@ -892,23 +906,100 @@ extension GlanceTests {
         store.want(tick, true)
         store.setNotify(false)
         XCTAssertEqual(store.mode, "off")
-        XCTAssertEqual(store.state(of: tick), CheckupStore.wanted)
+        XCTAssertEqual(store.state(of: tick), CheckupStore.new, "finding decision stays open until confirmed")
+        XCTAssertTrue(store.isChanging(tick.id))
+        XCTAssertEqual(store.savingLabel(for: tick.id), "Want it")
         XCTAssertFalse(store.notify)
         XCTAssertEqual(store.checkup?.mode, "even", "the server has not answered yet")
-        try await wait("all confirmed") { store.checkup?.notify == false }
+        // a second tap while saving is ignored
+        store.want(tick, false)
+        try await wait("all confirmed") { store.checkup?.notify == false && !store.isChanging(tick.id) }
         XCTAssertEqual(store.checkup?.state, "off")
         XCTAssertNil(store.checkup?.nextAt)
-        XCTAssertEqual(try appFinding("s1", in: store).state, CheckupStore.wanted)
+        XCTAssertEqual(store.state(of: try appFinding("s1", in: store)), CheckupStore.wanted)
+        XCTAssertNil(store.savingLabel(for: tick.id))
+        // tapping "Want it" again is a one-way no-op; "Decide later" (nil) clears it
+        store.want(try appFinding("s1", in: store), true)
+        XCTAssertFalse(store.isChanging(tick.id))
         store.want(try appFinding("s1", in: store), nil)
+        XCTAssertEqual(store.savingLabel(for: tick.id), "Decide later")
         try await wait("open again") { try! self.appFinding("s1", in: store).state == CheckupStore.new }
         XCTAssertEqual(store.refusals, [:])
-        // the server refuses this one: it goes back and says why
+        // the server refuses this one: it stays open and says why
         let search = try appFinding("f3", in: store)
         store.want(search, false)
-        XCTAssertEqual(store.state(of: search), CheckupStore.notWanted)
+        XCTAssertEqual(store.state(of: search), CheckupStore.new)
         try await wait("refused") { store.refused == 1 }
         XCTAssertEqual(store.state(of: search), CheckupStore.new)
         XCTAssertEqual(store.refusals["f3"], "The list could not be saved.")
+        XCTAssertFalse(store.unsure.contains("f3"))
+    }
+
+    func testCheckupSeenByIDWithEarlierTimestampAndRefusalClearing() async throws {
+        var extraFindings: [[String: Any]] = []
+        let server = SampleServer()
+        var reachable = true
+        APIClient.stand = { request in
+            if request.httpMethod == "POST", request.url?.path == "/api/v1/checkup" {
+                _ = try await server.answer(request)
+                throw APIError.transport("The request timed out.", .timedOut)
+            }
+            guard reachable else { throw APIError.transport("The request timed out.", .timedOut) }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/checkup", !extraFindings.isEmpty {
+                let (data, code) = try await server.answer(request)
+                var obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+                var list = obj["findings"] as? [[String: Any]] ?? []
+                list.append(contentsOf: extraFindings)
+                obj["findings"] = list
+                return (try JSONSerialization.data(withJSONObject: obj), code)
+            }
+            return try await server.answer(request)
+        }
+        let store = CheckupStore()
+        await store.load()
+        store.markSeen()
+        XCTAssertEqual(store.unseen.count, 0)
+
+        // A newly published finding with an older foundAt is still unseen
+        let earlier = Date.iso8601Plain.string(from: Date().addingTimeInterval(-86_400))
+        extraFindings = [["id": "late-older", "app": "Tasks", "area": "Sync", "title": "Backdated",
+                          "kind": "Wrong result", "serious": false, "state": "new", "foundAt": earlier, "hasFix": true]]
+        await store.load()
+        XCTAssertEqual(store.unseen.map(\.id), ["late-older"])
+
+        // A lost decision marks unsure; a later load confirming it drops the refusal
+        reachable = false
+        let tick = try appFinding("s1", in: store)
+        store.want(tick, true)
+        try await wait("unsure refusal") { store.refused == 1 }
+        XCTAssertTrue(store.unsure.contains("s1"))
+        XCTAssertEqual(store.refusals["s1"], "The request timed out.")
+        reachable = true
+        await store.load()
+        XCTAssertNil(store.refusals["s1"])
+        XCTAssertFalse(store.unsure.contains("s1"))
+    }
+
+    func testCheckupFindingTextsAndTestOutcomes() {
+        let withFix = AppFinding(id: "1", app: "A", area: "B", title: "T", kind: "Bug", serious: false, state: "new", foundAt: Date(), hasFix: true)
+        let withoutFix = AppFinding(id: "2", app: "A", area: "B", title: "T", kind: "Bug", serious: false, state: "new", foundAt: Date(), hasFix: false)
+        let done = AppFinding(id: "3", app: "A", area: "B", title: "T", kind: "Bug", serious: false, state: "done", foundAt: Date(), hasFix: true)
+        let gone = AppFinding(id: "4", app: "A", area: "B", title: "T", kind: "Bug", serious: false, state: "gone", foundAt: Date(), hasFix: true)
+        let future = AppFinding(id: "5", app: "A", area: "B", title: "T", kind: "Bug", serious: false, state: "snoozed", foundAt: Date(), hasFix: nil)
+
+        XCTAssertTrue(withFix.decisionFooter.contains("keeps the change for the next version"))
+        XCTAssertTrue(withoutFix.decisionFooter.contains("no change is ready yet"))
+        XCTAssertTrue(CheckupStore.canDecide(withFix))
+        XCTAssertFalse(CheckupStore.canDecide(done))
+        XCTAssertFalse(CheckupStore.canDecide(future))
+        XCTAssertEqual(done.rowNote?.text, "Fixed in the app")
+        XCTAssertEqual(gone.rowNote?.text, "Changed since it was found")
+        XCTAssertNil(future.rowNote)
+        XCTAssertEqual(future.closedNote, "Glance doesn’t know this status yet.")
+
+        XCTAssertEqual(AppFindingDetail(id: "1", what: "", see: [], sure: nil, fix: nil, tests: "ok", good: true, patch: nil).testOutcome, .passed)
+        XCTAssertEqual(AppFindingDetail(id: "1", what: "", see: [], sure: nil, fix: nil, tests: "bad", good: false, patch: nil).testOutcome, .failed)
+        XCTAssertEqual(AppFindingDetail(id: "1", what: "", see: [], sure: nil, fix: nil, tests: nil, good: nil, patch: nil).testOutcome, .unknown)
     }
 
     func testCheckupDetailAndOlderServer() async throws {
@@ -930,8 +1021,25 @@ extension GlanceTests {
 
     func testPatchLinesThatLookLikeHeaders() {
         let patch = "words\ndiff --git a/a b.swift b/a b.swift\n--- a/a b.swift\n+++ b/a b.swift\t\n@@ -1,2 +1,1 @@\n--- old\n+++ new\n@@ -9,1 +8,1 @@\n x\n\\ No newline at end of file\n"
-        XCTAssertEqual(PatchLine.read(patch).map(\.kind), [.file, .removed, .added, .gap, .same])
-        XCTAssertEqual(PatchLine.read(patch)[1].text, "-- old")
+        let lines = PatchLine.read(patch)
+        XCTAssertEqual(lines.map(\.kind), [.file, .removed, .added, .gap, .same])
+        XCTAssertEqual(lines[0].text, "a b.swift")
+        XCTAssertEqual(lines[1].text, "-- old")
+
+        let deletedAndMultiFile = """
+        --- a/Old/Deleted.swift
+        +++ /dev/null
+        @@ -1,2 +0,0 @@
+        -one
+        -two
+        --- a/Next/Added.swift\t2026-01-01
+        +++ b/Next/Added.swift\t2026-01-01
+        @@ -0,0 +1,1 @@
+        +three
+        """
+        let multi = PatchLine.read(deletedAndMultiFile)
+        XCTAssertEqual(multi.map(\.kind), [.file, .removed, .removed, .file, .added])
+        XCTAssertEqual(multi.map(\.text), ["Deleted.swift", "one", "two", "Added.swift", "three"])
     }
 
     /// What the service sends, as its own tests print it.

@@ -11,19 +11,40 @@ struct AIView: View {
 
     var body: some View {
         Group {
-            if let status = store.status {
+            if !AppSettings.shared.isConfigured {
+                ContentUnavailableView("Not connected", systemImage: "sparkles",
+                                       description: Text("Add the server in Settings on Home first."))
+            } else if showList {
                 List {
-                    if let error = store.loadError ?? staleBackground { StaleNote(error) }
-                    if status.choices.isEmpty {
-                        ContentUnavailableView("No AI set up", systemImage: "sparkles", description: Text("The server lists none."))
-                            .listRowBackground(Color.clear)
-                    }
-                    ForEach(status.choices) { choice in
-                        Section { AIChoiceCard(choice: choice, active: status.active, store: store) }
-                            .listSectionSpacing(12)
+                    if let status = store.status {
+                        if let error = store.loadError ?? staleBackground { StaleNote(error) }
+                        if status.choices.isEmpty {
+                            ContentUnavailableView("No AI set up", systemImage: "sparkles", description: Text("The server lists none."))
+                                .listRowBackground(Color.clear)
+                        }
+                        ForEach(status.choices) { choice in
+                            Section { AIChoiceCard(choice: choice, active: status.active, store: store) }
+                                .listSectionSpacing(12)
+                        }
+                    } else if store.unsupported {
+                        Section {
+                            ContentUnavailableView("Not on this server yet", systemImage: "sparkles",
+                                                   description: Text("The server does not offer a choice of AI."))
+                                .listRowBackground(Color.clear)
+                        }
+                    } else if let error = store.loadError {
+                        Section("AI") {
+                            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            RetryButton { await store.load() }
+                        }
+                    } else {
+                        Section {
+                            HStack { Spacer(); ProgressView(); Spacer() }
+                                .listRowBackground(Color.clear)
+                        }
                     }
                     CheckupSection(store: checkup)
-                    BackgroundSections(store: background, assistant: status.active)
+                    BackgroundSections(store: background, assistant: store.status?.active)
                 }
                 .readableList()
             } else if store.unsupported {
@@ -35,11 +56,8 @@ struct AIView: View {
                 } description: {
                     Text(error)
                 } actions: {
-                    RetryButton { await store.load() }
+                    RetryButton { await loadBoth() }
                 }
-            } else if !AppSettings.shared.isConfigured {
-                ContentUnavailableView("Not connected", systemImage: "sparkles",
-                                       description: Text("Add the server in Settings on Home first."))
             } else {
                 ProgressView().controlSize(.large)
             }
@@ -66,6 +84,14 @@ struct AIView: View {
         .sensoryFeedback(.success, trigger: store.switched)
         .sensoryFeedback(.error, trigger: store.refused)
         .sensoryFeedback(.error, trigger: background.refused)
+        .sensoryFeedback(.error, trigger: checkup.refused)
+    }
+
+    private var showList: Bool {
+        store.status != nil
+            || checkup.checkup != nil
+            || background.work != nil
+            || (store.unsupported && ((!checkup.unsupported && checkup.loadError != nil) || (!background.unsupported && background.loadError != nil)))
     }
 
     /// Without anything loaded, the background section says it itself.

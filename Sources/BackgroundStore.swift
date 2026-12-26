@@ -1,6 +1,44 @@
 import Foundation
 import Observation
 
+/// Tracks refused changes, whether their outcome is unsure, and drops them once confirmed.
+struct RefusalTracker<Entry> {
+    private(set) var reasons: [String: String] = [:]
+    private(set) var unsure: Set<String> = []
+    private(set) var count = 0
+    private var entries: [String: Entry] = [:]
+
+    mutating func record(key: String, reason: String?, uncertain: Bool, entry: Entry) {
+        reasons[key] = reason
+        if reason != nil {
+            if uncertain { unsure.insert(key) } else { unsure.remove(key) }
+            entries[key] = entry
+            count += 1
+        } else {
+            unsure.remove(key)
+            entries[key] = nil
+        }
+    }
+
+    mutating func reconcile(using shouldDrop: (Entry) -> Bool) {
+        for (key, entry) in entries {
+            if shouldDrop(entry) {
+                reasons[key] = nil
+                unsure.remove(key)
+                entries[key] = nil
+            } else {
+                unsure.remove(key)
+            }
+        }
+    }
+
+    mutating func reset() {
+        reasons = [:]
+        unsure = []
+        entries = [:]
+    }
+}
+
 /// The background work's settings. A change shows at once, and goes back with the
 /// reason when the server refuses it.
 @Observable
@@ -9,9 +47,6 @@ final class BackgroundStore {
     private(set) var loadError: String?
     /// Older servers have no such endpoint.
     private(set) var unsupported = false
-    /// Why a change did not happen, by what was changed: `modeKey`, `firstKey` or a kind.
-    private(set) var refusals: [String: String] = [:]
-    private(set) var refused = 0
 
     static let modeKey = "mode"
     static let firstKey = "first"
@@ -19,6 +54,7 @@ final class BackgroundStore {
 
     /// What was pressed and is not confirmed yet, by what it changes.
     private var wanted: [String: BackgroundChange] = [:]
+    private var tracker = RefusalTracker<(change: BackgroundChange, earlier: BackgroundWork?)>()
     private var presses: [String: Int] = [:]
     /// Counts confirmed changes: an answer asked for before one is out of date.
     private var confirmations = 0
@@ -31,6 +67,12 @@ final class BackgroundStore {
         self.server = server
     }
 
+    /// Why a change did not happen, by what was changed: `modeKey`, `firstKey` or a kind.
+    var refusals: [String: String] { tracker.reasons }
+    /// Keys whose last change timed out or dropped and could not be checked yet.
+    var unsure: Set<String> { tracker.unsure }
+    var refused: Int { tracker.count }
+
     var mode: String { wanted[Self.modeKey]?.mode ?? work?.mode ?? "" }
     var first: String { wanted[Self.firstKey]?.first ?? work?.first ?? "" }
     var changingMode: Bool { wanted[Self.modeKey] != nil }
@@ -38,6 +80,7 @@ final class BackgroundStore {
 
     func isOn(_ kind: BackgroundWork.Kind) -> Bool { wanted[Self.key(kind.id)]?.on ?? kind.on }
     func isChanging(_ kind: BackgroundWork.Kind) -> Bool { wanted[Self.key(kind.id)] != nil }
+    func isUnsure(_ kind: BackgroundWork.Kind) -> Bool { unsure.contains(Self.key(kind.id)) }
     func refusal(of kind: BackgroundWork.Kind) -> String? { refusals[Self.key(kind.id)] }
 
     @MainActor
@@ -68,11 +111,13 @@ final class BackgroundStore {
             work = now
             loadError = nil
             unsupported = false
+            tracker.reconcile { made($0.change, since: $0.earlier) }
             return true
         } catch APIError.server(404, _) {
             work = nil
             loadError = nil
             unsupported = true
+            tracker.reset()
             return true
         } catch {
             if !isCancellation(error) { loadError = error.localizedDescription }
@@ -98,6 +143,7 @@ final class BackgroundStore {
     @MainActor
     private func send(_ change: BackgroundChange, key: String, press: Int) async {
         var why: String?
+        var uncertain = false
         let earlier = work
         do {
             work = try await server.client.changeBackground(change)
@@ -109,13 +155,12 @@ final class BackgroundStore {
             if await load() {
                 if made(change, since: earlier) { why = nil }
             } else {
-                why = "It may not have changed. " + (why ?? "")
+                uncertain = (error as? APIError)?.isDefiniteRefusal != true
             }
         }
         guard presses[key] == press else { return }
         wanted[key] = nil
-        refusals[key] = why
-        if why != nil { refused += 1 }
+        tracker.record(key: key, reason: why, uncertain: uncertain, entry: (change, earlier))
     }
 
     /// Whether things are as this change wanted them.

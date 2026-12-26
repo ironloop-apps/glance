@@ -23,6 +23,11 @@ struct CheckupSection: View {
                     }
                 }
             }
+        } else if !store.unsupported, let error = store.loadError {
+            Section("App check-up") {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                RetryButton { await store.load() }
+            }
         }
     }
 
@@ -62,6 +67,9 @@ struct CheckupView: View {
                 } actions: {
                     RetryButton { await store.load() }
                 }
+            } else if !store.isConfigured {
+                ContentUnavailableView("Not connected", systemImage: "stethoscope",
+                                       description: Text("Add the server in Settings on Home first."))
             } else {
                 ProgressView().controlSize(.large)
             }
@@ -97,7 +105,7 @@ struct CheckupView: View {
             .opacity(store.isChanging(CheckupStore.modeKey) ? 0.4 : 1)
             .accessibilityElement(children: .combine)
             if let refusal = store.refusals[CheckupStore.modeKey] {
-                Refusal(text: refusal, old: store.isChanging(CheckupStore.modeKey))
+                Refusal(text: refusal, unsure: store.unsure.contains(CheckupStore.modeKey), old: store.isChanging(CheckupStore.modeKey))
             }
         } footer: {
             Text(checkup.modes.first { $0.id == store.mode }?.detail ?? "")
@@ -134,31 +142,33 @@ struct CheckupView: View {
         let new = checkup.findings.filter { store.state(of: $0) == CheckupStore.new }
         let wanted = checkup.findings.filter { store.state(of: $0) == CheckupStore.wanted }
         let notWanted = checkup.findings.filter { store.state(of: $0) == CheckupStore.notWanted }
-        let over = checkup.findings.filter { ![CheckupStore.new, CheckupStore.wanted, CheckupStore.notWanted].contains(store.state(of: $0)) }
+        let over = checkup.findings.filter { [CheckupStore.done, CheckupStore.gone].contains(store.state(of: $0)) }
+        let other = checkup.findings.filter { !CheckupStore.knownStates.contains(store.state(of: $0)) }
         Section("To decide") {
             if new.isEmpty { Text("Nothing to decide").foregroundStyle(.secondary) }
-            ForEach(new) { FindingRow(finding: $0) }
+            ForEach(new) { FindingRow(finding: $0, store: store) }
         }
         if !wanted.isEmpty {
             Section {
-                ForEach(wanted) { FindingRow(finding: $0) }
+                ForEach(wanted) { FindingRow(finding: $0, store: store) }
             } header: {
                 Text("For the next version")
             } footer: {
-                Text("Marked, with the change kept ready. Nothing is built or released by itself.")
+                Text("Marked for the next version. Nothing is built or released by itself.")
             }
         }
-        if !notWanted.isEmpty || !over.isEmpty {
+        if !notWanted.isEmpty || !over.isEmpty || !other.isEmpty {
             Section {
-                if !over.isEmpty { fold("Over", over) }
+                if !over.isEmpty { fold("No longer open", over) }
                 if !notWanted.isEmpty { fold("Not wanted", notWanted) }
+                if !other.isEmpty { fold("Other", other) }
             }
         }
     }
 
     private func fold(_ name: String, _ findings: [AppFinding]) -> some View {
         DisclosureGroup {
-            ForEach(findings) { FindingRow(finding: $0) }
+            ForEach(findings) { FindingRow(finding: $0, store: store) }
         } label: {
             LabeledContent(name, value: findings.count.formatted())
         }
@@ -170,7 +180,7 @@ struct CheckupView: View {
         Section {
             Toggle("Morning message", isOn: Binding(get: { store.notify }, set: { store.setNotify($0) }))
             if let refusal = store.refusals[CheckupStore.notifyKey] {
-                Refusal(text: refusal, old: store.isChanging(CheckupStore.notifyKey))
+                Refusal(text: refusal, unsure: store.unsure.contains(CheckupStore.notifyKey), old: store.isChanging(CheckupStore.notifyKey))
             }
         } footer: {
             Text("One quiet message on a weekday morning, only when something serious is new.")
@@ -193,7 +203,7 @@ private struct NightSection: View {
                     ForEach(Array(night.parts.enumerated()), id: \.offset) { EdgePair(leading: $0.element.area, trailing: $0.element.app) }
                 }
             }
-            if let progress { LabeledContent("Looked at since it changed", value: progress) }
+            if let progress { LabeledContent("Checked since its last change", value: progress) }
         }
     }
 
@@ -206,24 +216,32 @@ private struct NightSection: View {
 
 private struct FindingRow: View {
     let finding: AppFinding
+    let store: CheckupStore
 
     var body: some View {
+        let changing = store.isChanging(finding.id)
         NavigationLink(value: AIPlace.finding(finding.id)) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(finding.title)
-                Text(finding.place).font(.subheadline).foregroundStyle(.secondary)
-                if let note {
-                    Text(note.words).font(.subheadline).foregroundStyle(note.color)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(finding.title)
+                    Text(finding.place).font(.subheadline).foregroundStyle(.secondary)
+                    if let note = finding.rowNote {
+                        Text(note.text).font(.subheadline).foregroundStyle(note.isSerious ? Color.red : Color.secondary)
+                    }
+                }
+                .opacity(changing ? 0.6 : 1)
+                if let saving = store.savingLabel(for: finding.id) {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Saving “\(saving)”…")
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                }
+                if let refusal = store.refusals[finding.id] {
+                    Refusal(text: refusal, unsure: store.unsure.contains(finding.id), old: changing)
                 }
             }
-        }
-    }
-
-    private var note: (words: String, color: Color)? {
-        switch finding.state {
-        case "done": ("In the app since", .secondary)
-        case "gone": ("The code was changed since", .secondary)
-        default: finding.serious ? ("Serious: \(finding.kind.lowercased())", .red) : nil
         }
     }
 }
@@ -237,50 +255,84 @@ struct FindingView: View {
 
     var body: some View {
         List {
-            if let finding, let detail = store.details[id] {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(finding.title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                        Text(finding.serious ? "Serious: \(finding.kind.lowercased())" : finding.kind)
-                            .font(.subheadline)
-                            .foregroundStyle(finding.serious ? Color.red : Color.secondary)
+            if let finding {
+                if let detail = store.details[id] {
+                    Section {
+                        titleBlock(finding)
+                        Text(detail.what)
+                    } footer: {
+                        if let sure = detail.sure { Text(sure) }
                     }
-                    Text(detail.what)
-                } footer: {
-                    if let sure = detail.sure { Text(sure) }
-                }
-                if !detail.see.isEmpty {
-                    Section("How to see it") {
-                        ForEach(Array(detail.see.enumerated()), id: \.offset) { step in
-                            Label { Text(step.element) } icon: { Text("\(step.offset + 1)").foregroundStyle(.secondary) }
+                    if !detail.see.isEmpty {
+                        Section("How to see it") {
+                            ForEach(Array(detail.see.enumerated()), id: \.offset) { step in
+                                Label { Text(step.element) } icon: { Text("\(step.offset + 1)").foregroundStyle(.secondary) }
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel("Step \(step.offset + 1): \(step.element)")
+                            }
                         }
                     }
+                    change(detail)
+                } else if let error = store.detailErrors[id] {
+                    Section {
+                        titleBlock(finding)
+                    }
+                    LoadFailure(error) { await store.loadDetail(id) }
+                } else {
+                    Section {
+                        titleBlock(finding)
+                        HStack { Spacer(); ProgressView(); Spacer() }
+                    }
                 }
-                change(detail)
                 decision(finding)
-            } else if let error = store.detailErrors[id] {
-                LoadFailure(error) { await store.loadDetail(id) }
-            } else if store.checkup != nil, finding == nil {
+            } else if store.checkup != nil {
                 Text("This finding is no longer there.").foregroundStyle(.secondary)
+            } else if let error = store.detailErrors[id] ?? store.loadError {
+                LoadFailure(error) {
+                    await store.load()
+                    await store.loadDetail(id)
+                }
+            } else {
+                Section {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                        .listRowBackground(Color.clear)
+                }
             }
         }
         .readableList()
-        .overlay { if store.details[id] == nil, store.detailErrors[id] == nil, finding != nil { ProgressView().controlSize(.large) } }
         .navigationTitle(finding?.place ?? "Finding")
         .navigationBarTitleDisplayMode(.inline)
+        .refreshable {
+            await store.load()
+            await store.loadDetail(id)
+        }
+        .refreshShortcut {
+            await store.load()
+            await store.loadDetail(id)
+        }
+        .autoRefresh(every: .seconds(30)) { await store.load() }
         .task(id: id) { await store.loadDetail(id) }
         .sensoryFeedback(.error, trigger: store.refused)
+    }
+
+    private func titleBlock(_ finding: AppFinding) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(finding.title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text(finding.serious ? "Serious: \(finding.kind.lowercased())" : finding.kind)
+                .font(.subheadline)
+                .foregroundStyle(finding.serious ? Color.red : Color.secondary)
+        }
     }
 
     private func change(_ detail: AppFindingDetail) -> some View {
         Section("The change") {
             if let fix = detail.fix, !fix.isEmpty { Text(fix) }
             if let tests = detail.tests, !tests.isEmpty {
+                let icon = testIcon(detail.testOutcome)
                 Label {
                     Text(tests).font(.subheadline)
                 } icon: {
-                    Image(systemName: detail.good == true ? "checkmark.circle" : "info.circle")
-                        .foregroundStyle(detail.good == true ? Color.green : Color.secondary)
+                    Image(systemName: icon.symbol).foregroundStyle(icon.color)
                 }
             }
             if let patch = detail.patch, !patch.isEmpty {
@@ -289,46 +341,77 @@ struct FindingView: View {
         }
     }
 
+    private func testIcon(_ outcome: AppFindingDetail.TestOutcome) -> (symbol: String, color: Color) {
+        switch outcome {
+        case .passed: ("checkmark.circle", .green)
+        case .failed: ("exclamationmark.triangle", .orange)
+        case .unknown: ("info.circle", .secondary)
+        }
+    }
+
     @ViewBuilder
     private func decision(_ finding: AppFinding) -> some View {
         let state = store.state(of: finding)
         let changing = store.isChanging(finding.id)
-        switch state {
-        case CheckupStore.new, CheckupStore.wanted, CheckupStore.notWanted:
+        let pending = store.pendingWant(for: finding.id)
+        if CheckupStore.canDecide(finding) {
             Section {
-                // one row each, always both: what was pressed has the check mark
-                choice("Want it", "checkmark", chosen: state == CheckupStore.wanted) { store.want(finding, state == CheckupStore.wanted ? nil : true) }
-                choice("Not wanted", "xmark", chosen: state == CheckupStore.notWanted) { store.want(finding, state == CheckupStore.notWanted ? nil : false) }
-                if let refusal = store.refusals[finding.id] { Refusal(text: refusal, old: changing) }
+                choice("Want it", "checkmark", chosen: state == CheckupStore.wanted,
+                       saving: changing && pending == "yes", disabled: changing || state == CheckupStore.wanted) {
+                    store.want(finding, true)
+                }
+                choice("Not wanted", "xmark", chosen: state == CheckupStore.notWanted,
+                       saving: changing && pending == "no", disabled: changing || state == CheckupStore.notWanted) {
+                    store.want(finding, false)
+                }
+                if state == CheckupStore.wanted || state == CheckupStore.notWanted {
+                    choice("Decide later", "arrow.uturn.backward", chosen: false,
+                           saving: changing && pending == "undecided", disabled: changing) {
+                        store.want(finding, nil)
+                    }
+                }
+                if let refusal = store.refusals[finding.id] {
+                    Refusal(text: refusal, unsure: store.unsure.contains(finding.id), old: changing)
+                }
             } footer: {
-                Text("“Want it” marks this and keeps the change for the next version. Nothing is built or released by itself. “Not wanted” never comes back.")
+                Text(finding.decisionFooter)
             }
-        default:
+        } else {
             Section {
-                Text(state == "done" ? "This is in the app’s code now." : "The code this was about has been changed since.")
-                    .foregroundStyle(.secondary)
+                Text(finding.closedNote).foregroundStyle(.secondary)
             }
         }
     }
 
-    private func choice(_ name: String, _ symbol: String, chosen: Bool, action: @escaping () -> Void) -> some View {
+    private func choice(_ name: String, _ symbol: String, chosen: Bool, saving: Bool, disabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
                 Label(name, systemImage: symbol)
                 Spacer()
-                if chosen { Image(systemName: "checkmark.circle.fill").accessibilityHidden(true) }
+                if saving {
+                    HStack(spacing: 6) {
+                        Text("Saving…").font(.subheadline).foregroundStyle(.secondary)
+                        ProgressView()
+                    }
+                } else if chosen {
+                    Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+                }
             }
         }
+        .disabled(disabled)
+        .accessibilityLabel(name)
+        .accessibilityValue(saving ? "Saving" : "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
 private struct PatchText: View {
     let lines: [PatchLine]
+    @State private var width: CGFloat = 0
 
     var body: some View {
         ScrollView(.horizontal) {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(lines) { line in
                     Text(line.text.isEmpty ? " " : line.text)
                         .font(line.kind == .file ? .caption.bold() : .caption.monospaced())
@@ -339,8 +422,10 @@ private struct PatchText: View {
                         .accessibilityLabel(spoken(line))
                 }
             }
+            .frame(minWidth: width, alignment: .leading)
             .textSelection(.enabled)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     private func back(_ kind: PatchLine.Kind) -> Color {

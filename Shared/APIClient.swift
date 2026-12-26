@@ -23,6 +23,20 @@ enum APIError: LocalizedError {
         case .unreadable: "The server's answer wasn't understood. Glance may need an update."
         }
     }
+
+    /// True when the request could not have taken effect on the server.
+    var isDefiniteRefusal: Bool {
+        switch self {
+        case .notConfigured, .unauthorized:
+            return true
+        case .server(let code, let words):
+            return words != nil || ![502, 503, 504].contains(code)
+        case .transport(_, let code):
+            return code?.isOffline == true
+        case .unreadable:
+            return false
+        }
+    }
 }
 
 struct APIClient {
