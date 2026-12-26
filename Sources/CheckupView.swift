@@ -91,15 +91,13 @@ struct CheckupView: View {
     private func speed(_ checkup: Checkup) -> some View {
         Section {
             dial(checkup)
-            Label {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(checkup.line)
-                    if let next = checkup.nextAt, next > Date() {
-                        Text("Starts \(DateText.inline(next))").font(.subheadline).foregroundStyle(.secondary)
-                    }
+            Group {
+                // in the largest sizes the words would run around the symbol
+                if typeSize.isAccessibilitySize {
+                    now(checkup)
+                } else {
+                    Label { now(checkup) } icon: { Image(systemName: symbol(checkup.state)).foregroundStyle(Color.secondary) }
                 }
-            } icon: {
-                Image(systemName: symbol(checkup.state)).foregroundStyle(.secondary)
             }
             // what it says is about the mode before, until the server answers
             .opacity(store.isChanging(CheckupStore.modeKey) ? 0.4 : 1)
@@ -109,6 +107,15 @@ struct CheckupView: View {
             }
         } footer: {
             Text(checkup.modes.first { $0.id == store.mode }?.detail ?? "")
+        }
+    }
+
+    private func now(_ checkup: Checkup) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(checkup.line)
+            if let next = checkup.nextAt, next > Date() {
+                Text("Starts \(DateText.inline(next))").font(.subheadline).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -266,7 +273,8 @@ struct FindingView: View {
                     if !detail.see.isEmpty {
                         Section("How to see it") {
                             ForEach(Array(detail.see.enumerated()), id: \.offset) { step in
-                                Label { Text(step.element) } icon: { Text("\(step.offset + 1)").foregroundStyle(.secondary) }
+                                // .secondary alone would be a pale shade of the label's blue
+                                Label { Text(step.element) } icon: { Text("\(step.offset + 1)").foregroundStyle(Color.secondary) }
                                     .accessibilityElement(children: .ignore)
                                     .accessibilityLabel("Step \(step.offset + 1): \(step.element)")
                             }
@@ -328,24 +336,17 @@ struct FindingView: View {
         Section("The change") {
             if let fix = detail.fix, !fix.isEmpty { Text(fix) }
             if let tests = detail.tests, !tests.isEmpty {
-                let icon = testIcon(detail.testOutcome)
                 Label {
                     Text(tests).font(.subheadline)
                 } icon: {
-                    Image(systemName: icon.symbol).foregroundStyle(icon.color)
+                    // not good is also what was never tested, so no warning: the words say which
+                    Image(systemName: detail.good == true ? "checkmark.circle" : "info.circle")
+                        .foregroundStyle(detail.good == true ? Color.green : Color.secondary)
                 }
             }
             if let patch = detail.patch, !patch.isEmpty {
                 DisclosureGroup("Show the code") { PatchText(lines: PatchLine.read(patch)) }
             }
-        }
-    }
-
-    private func testIcon(_ outcome: AppFindingDetail.TestOutcome) -> (symbol: String, color: Color) {
-        switch outcome {
-        case .passed: ("checkmark.circle", .green)
-        case .failed: ("exclamationmark.triangle", .orange)
-        case .unknown: ("info.circle", .secondary)
         }
     }
 
@@ -408,6 +409,11 @@ struct FindingView: View {
 private struct PatchText: View {
     let lines: [PatchLine]
     @State private var width: CGFloat = 0
+    /// How wide one character of this font is, a little generously.
+    @ScaledMetric(relativeTo: .caption) private var character = 7.4
+
+    /// A lazy stack is as wide as its first line, and longer ones would break.
+    private var longest: CGFloat { CGFloat(lines.map(\.text.count).max() ?? 0) * character + 12 }
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -415,6 +421,7 @@ private struct PatchText: View {
                 ForEach(lines) { line in
                     Text(line.text.isEmpty ? " " : line.text)
                         .font(line.kind == .file ? .caption.bold() : .caption.monospaced())
+                        .fixedSize()
                         .padding(.horizontal, 6)
                         .padding(.top, line.kind == .file || line.kind == .gap ? 8 : 0)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -422,7 +429,7 @@ private struct PatchText: View {
                         .accessibilityLabel(spoken(line))
                 }
             }
-            .frame(minWidth: width, alignment: .leading)
+            .frame(width: max(width, longest), alignment: .leading)
             .textSelection(.enabled)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }

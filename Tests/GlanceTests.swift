@@ -967,6 +967,14 @@ extension GlanceTests {
         await store.load()
         XCTAssertEqual(store.unseen.map(\.id), ["late-older"])
 
+        // and one that was fixed and is found again under its old id
+        store.markSeen()
+        await store.load()
+        XCTAssertEqual(store.unseen.count, 0)
+        extraFindings[0]["foundAt"] = Date.iso8601Plain.string(from: Date().addingTimeInterval(-60))
+        await store.load()
+        XCTAssertEqual(store.unseen.map(\.id), ["late-older"])
+
         // A lost decision marks unsure; a later load confirming it drops the refusal
         reachable = false
         let tick = try appFinding("s1", in: store)
@@ -980,7 +988,7 @@ extension GlanceTests {
         XCTAssertFalse(store.unsure.contains("s1"))
     }
 
-    func testCheckupFindingTextsAndTestOutcomes() {
+    func testCheckupFindingTexts() {
         let withFix = AppFinding(id: "1", app: "A", area: "B", title: "T", kind: "Bug", serious: false, state: "new", foundAt: Date(), hasFix: true)
         let withoutFix = AppFinding(id: "2", app: "A", area: "B", title: "T", kind: "Bug", serious: false, state: "new", foundAt: Date(), hasFix: false)
         let done = AppFinding(id: "3", app: "A", area: "B", title: "T", kind: "Bug", serious: false, state: "done", foundAt: Date(), hasFix: true)
@@ -996,10 +1004,6 @@ extension GlanceTests {
         XCTAssertEqual(gone.rowNote?.text, "Changed since it was found")
         XCTAssertNil(future.rowNote)
         XCTAssertEqual(future.closedNote, "Glance doesn’t know this status yet.")
-
-        XCTAssertEqual(AppFindingDetail(id: "1", what: "", see: [], sure: nil, fix: nil, tests: "ok", good: true, patch: nil).testOutcome, .passed)
-        XCTAssertEqual(AppFindingDetail(id: "1", what: "", see: [], sure: nil, fix: nil, tests: "bad", good: false, patch: nil).testOutcome, .failed)
-        XCTAssertEqual(AppFindingDetail(id: "1", what: "", see: [], sure: nil, fix: nil, tests: nil, good: nil, patch: nil).testOutcome, .unknown)
     }
 
     func testCheckupDetailAndOlderServer() async throws {

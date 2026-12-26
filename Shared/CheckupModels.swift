@@ -54,10 +54,6 @@ struct AppFinding: Decodable, Identifiable {
 
 /// All of one finding.
 struct AppFindingDetail: Decodable {
-    enum TestOutcome: Equatable {
-        case passed, failed, unknown
-    }
-
     let id: String
     let what: String
     let see: [String]
@@ -67,14 +63,6 @@ struct AppFindingDetail: Decodable {
     /// The tests speak for the change.
     let good: Bool?
     let patch: String?
-
-    var testOutcome: TestOutcome {
-        switch good {
-        case true?: .passed
-        case false?: .failed
-        case nil: .unknown
-        }
-    }
 }
 
 /// Exactly one of: a mode, the morning message, or what is to become of a finding.

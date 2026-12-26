@@ -11,7 +11,7 @@ final class CheckupStore {
     private(set) var unsupported = false
     private(set) var details: [String: AppFindingDetail] = [:]
     private(set) var detailErrors: [String: String] = [:]
-    /// Findings already seen on this device.
+    /// Findings already seen on this device, by `seenMark`.
     private var seenIDs: Set<String>
     private var legacySeenUntil: Date?
 
@@ -87,13 +87,16 @@ final class CheckupStore {
 
     /// New ones not seen in the list yet.
     var unseen: [AppFinding] {
-        (checkup?.findings ?? []).filter { state(of: $0) == Self.new && !seenIDs.contains($0.id) }
+        (checkup?.findings ?? []).filter { state(of: $0) == Self.new && !seenIDs.contains(Self.seenMark($0)) }
     }
+
+    /// One that was fixed and is back keeps its id, but was found anew.
+    private static func seenMark(_ finding: AppFinding) -> String { "\(finding.id) \(Int(finding.foundAt.timeIntervalSince1970))" }
 
     @MainActor
     func markSeen() {
         guard let findings = checkup?.findings else { return }
-        let current = Set(findings.map(\.id))
+        let current = Set(findings.map(Self.seenMark))
         guard seenIDs != current else { return }
         seenIDs = current
         UserDefaults.standard.set(Array(current).sorted(), forKey: seenKey)
@@ -195,11 +198,11 @@ final class CheckupStore {
     }
 
     private func reconcileSeen(with findings: [AppFinding]) {
-        let current = Set(findings.map(\.id))
+        let current = Set(findings.map(Self.seenMark))
         var next = seenIDs.intersection(current)
         if let cutoff = legacySeenUntil {
             legacySeenUntil = nil
-            next.formUnion(findings.filter { $0.foundAt <= cutoff }.map(\.id))
+            next.formUnion(findings.filter { $0.foundAt <= cutoff }.map(Self.seenMark))
             UserDefaults.standard.removeObject(forKey: "checkupSeenUntil " + server.baseURL)
         }
         guard next != seenIDs else { return }

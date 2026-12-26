@@ -167,7 +167,7 @@ enum SampleData {
         "see":["Tick the same reminder twice","Undo the last tick","The first tick is gone as well"],
         "sure":"It happened: made-up events were played through the app's own logic, and this came out.",
         "fix":"Undo takes away the last tick only.",
-        "tests":"Tested: a new test fails without this change and passes with it, and all others pass.",
+        "tests":"Tests passed: a new test fails without this change and passes with it, and every test from before still passes.",
         "good":true,
         "patch":"diff --git a/Core/TickLog.swift b/Core/TickLog.swift\\n--- a/Core/TickLog.swift\\n+++ b/Core/TickLog.swift\\n@@ -12,5 +12,5 @@\\n     mutating func undo(_ name: String) {\\n-        ticks[name] = nil\\n+        ticks[name]?.removeLast()\\n     }\\n"
       },
