@@ -17,6 +17,7 @@ actor SampleServer {
     private var made = 0
     private var ai = SampleData.object(SampleData.aiJSON)
     private var background = SampleData.object(SampleData.backgroundJSON)
+    private var checkup = SampleData.object(SampleData.checkupJSON)
     private var watch = SampleData.object(SampleData.watchNextJSON)
     private var picksDone: Date?
     private var filterPaused = false
@@ -77,6 +78,7 @@ actor SampleServer {
             if body["work"] as? String == "timeline" { return json(["error": "the book server is not answering"], code: 502) }
             changeBackground(body)
             return json(background)
+        case (_, _) where path.hasPrefix("/api/v1/checkup"): return try await checkup(request.httpMethod ?? "GET", parts, body)
         default:
             return try await more(request.httpMethod ?? "GET", path, parts, body)
         }
@@ -118,6 +120,31 @@ actor SampleServer {
             return json(["id": parts[2], "app": parts[2], "state": running ? "running" : "done", "changed": !running])
         default: return text(404, "not here")
         }
+    }
+
+    private func checkup(_ method: String, _ parts: [String], _ body: Object) async throws -> (Data, Int) {
+        if SampleMode.has("older") { return text(404, "404 page not found") }
+        guard method == "POST" else {
+            guard parts.count > 3 else { return json(checkup) }
+            guard let detail = SampleData.object(SampleData.checkupDetails)[parts[3]] else { return json(["error": "this finding is no longer there"], code: 410) }
+            return json(detail)
+        }
+        try await pause(0.5)
+        if let mode = body["mode"] as? String {
+            checkup["mode"] = mode
+            (checkup["state"], checkup["line"]) = mode == "off" ? ("off", "Your apps are not being looked at") : ("asleep", "Waits for the night")
+            checkup["nextAt"] = mode == "off" ? nil : Date.iso8601Plain.string(from: Date().addingTimeInterval(6 * 3600))
+        }
+        if let notify = body["notify"] { checkup["notify"] = notify }
+        if let id = body["finding"] as? String, let want = body["want"] as? String {
+            // this one it can't change
+            if id == "f3" { return json(["error": "the list could not be saved"], code: 502) }
+            checkup["findings"] = (checkup["findings"] as? [Object] ?? []).map { finding -> Object in
+                guard finding["id"] as? String == id else { return finding }
+                return finding.merging(["state": ["yes": "wanted", "no": "notWanted"][want] ?? "new"]) { $1 }
+            }
+        }
+        return json(checkup)
     }
 
     // MARK: State

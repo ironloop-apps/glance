@@ -30,6 +30,7 @@ enum Route: Hashable {
     case server
     case watchNext
     case ai
+    case checkup
     case apps
 
     init?(url: URL) {
@@ -42,6 +43,7 @@ enum Route: Hashable {
         case "server": self = .server
         case "watch-next": self = .watchNext
         case "ai": self = .ai
+        case "check-up": self = .checkup
         case "apps": self = .apps
         case "action":
             guard url.path.hasPrefix("/") else { return nil }

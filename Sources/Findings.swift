@@ -14,7 +14,7 @@ struct Finding: Identifiable {
     /// Where tapping it leads.
     enum Target: Hashable {
         case service(String)
-        case services, backups, server, renewals, ai
+        case services, backups, server, renewals, ai, checkup
     }
 
     let id: String
@@ -32,7 +32,7 @@ enum Findings {
 
     /// Worst first; the order inside a level is the order below, so rows do not
     /// jump around between updates.
-    static func all(in status: Status, ai: AIStatus?, now: Date = Date()) -> [Finding] {
+    static func all(in status: Status, ai: AIStatus?, checkup: [AppFinding] = [], now: Date = Date()) -> [Finding] {
         var found: [Finding] = []
         // the server answers from a snapshot; an old one means its checks stopped
         if now.timeIntervalSince(status.generatedAt) > 15 * 60 {
@@ -43,6 +43,7 @@ enum Findings {
         found += backups(status.backup, now: status.generatedAt)
         found += machines(status)
         found += assistant(ai, now: now)
+        found += apps(checkup)
         found += renewals(status.renewals, now: now)
         return found.enumerated()
             .sorted { ($0.element.level, $0.offset) < ($1.element.level, $1.offset) }
@@ -148,6 +149,13 @@ enum Findings {
         return [quota.isUsedUp
             ? Finding(id: "ai", level: .warning, title: "\(name) is used up", detail: resets, target: .ai)
             : Finding(id: "ai", level: .note, title: "\(name) \(Int(quota.usedPercent.rounded()))% used", detail: resets, target: .ai)]
+    }
+
+    /// What the nightly check-up found that nobody has seen yet.
+    private static func apps(_ new: [AppFinding]) -> [Finding] {
+        guard let first = new.first else { return [] }
+        return [Finding(id: "checkup", level: .note, title: new.count == 1 ? "1 new finding in your apps" : "\(new.count) new findings in your apps",
+                        detail: first.title, target: .checkup)]
     }
 
     private static func renewals(_ renewals: Renewals?, now: Date) -> [Finding] {

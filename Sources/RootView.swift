@@ -29,12 +29,14 @@ struct RootView: View {
     @State private var actions = ActionsStore()
     @State private var ai = AIStore()
     @State private var background = BackgroundStore()
+    @State private var checkup = CheckupStore()
     @State private var watch = WatchNextStore()
     @State private var apps = SideloadStore()
 
     @State private var tab: AppTab = .home
     @State private var homePath: [HomePlace] = []
     @State private var actionsPath: [ActionPlace] = []
+    @State private var aiPath: [AIPlace] = []
     @State private var showingSettings = false
 
     /// Set by a link: the action it asks about, once the list has loaded.
@@ -54,10 +56,11 @@ struct RootView: View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: AppTab.home) {
                 NavigationStack(path: $homePath) {
-                    HomeView(status: status, services: services, actions: actions, ai: ai,
+                    HomeView(status: status, services: services, actions: actions, ai: ai, checkup: checkup,
                              showingSettings: $showingSettings, settingsEdited: $settingsEdited,
                              open: { if homePath.last != $0 { homePath.append($0) } },
-                             openAI: { tab = .ai },
+                             openAI: { tab = .ai; aiPath = [] },
+                             openCheckup: { tab = .ai; aiPath = [.checkup] },
                              settingsClosed: closeSettings)
                 }
             }
@@ -68,7 +71,7 @@ struct RootView: View {
                 NavigationStack { WatchNextView(store: watch) }
             }
             Tab("AI", systemImage: "sparkles", value: AppTab.ai) {
-                NavigationStack { AIView(store: ai, background: background) }
+                NavigationStack(path: $aiPath) { AIView(store: ai, background: background, checkup: checkup) }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -80,7 +83,10 @@ struct RootView: View {
         .whileVisible { await status.run() }
         .autoRefresh(every: .seconds(60)) { await actions.load() }
         // quota moves slowly; the AI tab itself asks more often
-        .autoRefresh(every: .seconds(300)) { await ai.load() }
+        .autoRefresh(every: .seconds(300)) {
+            await ai.load()
+            await checkup.load()
+        }
         .onOpenURL { url in
             guard let route = Route(url: url) else { return }
             Task { await follow(route) }
@@ -237,7 +243,8 @@ struct RootView: View {
         case .backups: tab = .home; homePath = [.backups]
         case .server: tab = .home; homePath = [.server]
         case .watchNext: tab = .watch
-        case .ai: tab = .ai
+        case .ai: tab = .ai; aiPath = []
+        case .checkup: tab = .ai; aiPath = [.checkup]
         case .actions: tab = .actions; actionsPath = []
         case .apps: tab = .actions; actionsPath = [.installs]
         case .action(let id):

@@ -16,7 +16,12 @@ Four tabs; the reasons are in [redesign.md](redesign.md).
   the server writes on its own: Off, Easy, Even or Wild (which asks for how long), what it is
   doing now, a switch for each kind with its progress, which goes first, and its part of the
   limits. `GET` and `POST /api/v1/ai/background`; all names and numbers are the server's, and
-  a server without it shows nothing.
+  a server without it shows nothing. Between them the way into the **App check-up**: what the
+  server finds in our own apps at night. The same four modes, what it does or did last night,
+  the findings, and each one with what happens, how to see it and the change, for "Want it" or
+  "Not wanted". Those only mark a finding: nothing is built or released by itself. Home shows
+  a note while there are findings nobody has seen. `GET` and `POST /api/v1/checkup`,
+  `GET /api/v1/checkup/<id>`; link `glance://check-up`.
 - **Settings**: from the gear on Home.
 
 A running action, or the result it just had, is in the bar above the tabs on every tab. Links `glance://action/<id>` only ask; they never run anything.

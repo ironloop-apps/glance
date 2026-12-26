@@ -7,6 +7,7 @@ import UIKit
 struct AIView: View {
     let store: AIStore
     let background: BackgroundStore
+    let checkup: CheckupStore
 
     var body: some View {
         Group {
@@ -21,6 +22,7 @@ struct AIView: View {
                         Section { AIChoiceCard(choice: choice, active: status.active, store: store) }
                             .listSectionSpacing(12)
                     }
+                    CheckupSection(store: checkup)
                     BackgroundSections(store: background, assistant: status.active)
                 }
                 .readableList()
@@ -46,9 +48,18 @@ struct AIView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("AI")
         .navigationSubtitle("Answers for every app at home")
+        .navigationDestination(for: AIPlace.self) { place in
+            switch place {
+            case .checkup: CheckupView(store: checkup)
+            case .finding(let id): FindingView(id: id, store: checkup)
+            }
+        }
         .refreshable { await loadBoth() }
         .refreshShortcut { await loadBoth() }
-        .autoRefresh(every: .seconds(60)) { await store.load() }
+        .autoRefresh(every: .seconds(60)) {
+            await store.load()
+            await checkup.load()
+        }
         .autoRefresh(every: .seconds(20)) { await background.load() }
         // it may wait for one assistant and not for the other
         .onChange(of: store.switched) { Task { await background.load() } }
@@ -63,6 +74,7 @@ struct AIView: View {
     private func loadBoth() async {
         await background.load()
         await store.load()
+        await checkup.load()
     }
 }
 

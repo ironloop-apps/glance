@@ -159,7 +159,7 @@ struct BackgroundSections: View {
     }
 }
 
-private struct Refusal: View {
+struct Refusal: View {
     let text: String
     /// It is being tried again: out of sight, but its place stays.
     let old: Bool

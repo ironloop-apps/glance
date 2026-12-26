@@ -128,6 +128,64 @@ enum SampleData {
     }
     """
 
+    static let checkupJSON = """
+    {
+      "mode": "even",
+      "modes": [
+        {"id":"off","name":"Off","detail":"Nothing is looked at, asked or run."},
+        {"id":"easy","name":"Easy","detail":"A few parts a night, only while the limits are hardly used."},
+        {"id":"even","name":"Even","detail":"About ten parts a night, from what everything else leaves over."},
+        {"id":"wild","name":"Wild","detail":"As much as fits into the night. It stops when a limit is nearly used up."}
+      ],
+      "state": "asleep",
+      "line": "Waits for the night",
+      "nextAt": "2026-10-04T01:00:00Z",
+      "looked": 143,
+      "total": 210,
+      "notify": true,
+      "night": {
+        "startedAt": "2026-10-03T12:00:00Z",
+        "running": false,
+        "lines": ["9 parts looked at, 6 suspicions dropped on a second look", "1.2 million made-up situations of Tasks in 5 hours, 1 thing broke", "2 fixes tested", "3 new findings"],
+        "parts": [{"app":"Tasks","area":"Reminders","found":1},{"app":"Reader","area":"Library","found":1},{"app":"Tasks","area":"Lists","found":0}],
+        "troubles": []
+      },
+      "findings": [
+        {"id":"s1","app":"Tasks","area":"Reminders","title":"Undoing one tick removes the one before it too","kind":"Lost data","serious":true,"state":"new","foundAt":"2026-10-03T12:20:00Z","hasFix":true},
+        {"id":"f2","app":"Reader","area":"Library","title":"Sorting by author ignores books without one","kind":"Wrong result","serious":false,"state":"new","foundAt":"2026-10-03T12:10:00Z","hasFix":true},
+        {"id":"f3","app":"Reader","area":"Search","title":"An empty search keeps spinning","kind":"Stuck screen","serious":false,"state":"new","foundAt":"2026-10-03T12:05:00Z","hasFix":false},
+        {"id":"f4","app":"Tasks","area":"Lists","title":"A list named twice opens the first one","kind":"Wrong result","serious":false,"state":"done","foundAt":"2026-09-30T12:05:00Z","hasFix":true}
+      ]
+    }
+    """
+
+    static let checkupDetails = """
+    {
+      "s1": {
+        "id":"s1",
+        "what":"Ticking a reminder twice and undoing once leaves none ticked, so the list says it was never done.",
+        "see":["Tick the same reminder twice","Undo the last tick","The first tick is gone as well"],
+        "sure":"It happened: made-up events were played through the app's own logic, and this came out.",
+        "fix":"Undo takes away the last tick only.",
+        "tests":"Tested: a new test fails without this change and passes with it, and all others pass.",
+        "good":true,
+        "patch":"diff --git a/Core/TickLog.swift b/Core/TickLog.swift\\n--- a/Core/TickLog.swift\\n+++ b/Core/TickLog.swift\\n@@ -12,5 +12,5 @@\\n     mutating func undo(_ name: String) {\\n-        ticks[name] = nil\\n+        ticks[name]?.removeLast()\\n     }\\n"
+      },
+      "f2": {
+        "id":"f2",
+        "what":"Books without an author are left out when the library is sorted by author, so they seem to be gone.",
+        "see":["Open the library","Sort by author"],
+        "sure":"Probably: a second look could not disprove it, but not every step could be checked.",
+        "fix":"Books without an author go to the end.",
+        "tests":"The tests fail with this change, so it needs another look before it is used.",
+        "good":false,
+        "patch":"diff --git a/Library/Sort.swift b/Library/Sort.swift\\n--- a/Library/Sort.swift\\n+++ b/Library/Sort.swift\\n@@ -3,2 +3,2 @@\\n-        books.filter { $0.author != nil }\\n+        books\\n         .sorted(by: author)\\n"
+      },
+      "f3": {"id":"f3","what":"Searching for nothing shows the turning wheel for ever.","see":["Open the search","Press search without typing"],"sure":"Quite sure: a second look went through every step and could not disprove it.","fix":"No small change was found that repairs this.","tests":"","good":false,"patch":""},
+      "f4": {"id":"f4","what":"Two lists of one name both open the first.","see":[],"fix":"Lists are told apart by their number.","tests":"","good":false,"patch":""}
+    }
+    """
+
     static let servicesJSON = """
     {
       "services": [

@@ -9,7 +9,7 @@ final class GlanceTests: XCTestCase {
     override func setUp() async throws {
         SampleMode.isEnabled = true
         SampleMode.words = []
-        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("pinnedActions") || key.hasPrefix("runsSeenUntil") { UserDefaults.standard.removeObject(forKey: key) }
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("pinnedActions") || key.hasPrefix("runsSeenUntil") || key.hasPrefix("checkupSeenUntil") { UserDefaults.standard.removeObject(forKey: key) }
         let server = SampleServer()
         APIClient.stand = { try await server.answer($0) }
     }
@@ -857,5 +857,90 @@ extension GlanceTests {
         XCTAssertNil(work.work[0].progress)
         let body = try JSONEncoder().encode(BackgroundChange(mode: "wild", lasting: "1h"))
         XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["mode": "wild", "for": "1h"])
+    }
+}
+
+// MARK: App check-up
+
+extension GlanceTests {
+    private func appFinding(_ id: String, in store: CheckupStore) throws -> AppFinding {
+        try XCTUnwrap(store.checkup?.findings.first { $0.id == id })
+    }
+
+    func testCheckupIsOnHomeOnlyWhileNew() async throws {
+        let status = try await AppSettings.shared.client.status()
+        let store = CheckupStore()
+        XCTAssertFalse(Findings.all(in: status, ai: nil, checkup: store.unseen).contains { $0.target == .checkup })
+        await store.load()
+        let note = try XCTUnwrap(Findings.all(in: status, ai: nil, checkup: store.unseen).first { $0.target == .checkup })
+        XCTAssertEqual(note.level, .note, "not a problem of the server")
+        XCTAssertEqual(note.title, "3 new findings in your apps")
+        XCTAssertEqual(note.detail, "Undoing one tick removes the one before it too")
+        store.markSeen()
+        XCTAssertEqual(store.unseen.count, 0)
+        let next = CheckupStore()
+        await next.load()
+        XCTAssertEqual(next.unseen.count, 0, "nor after the next launch")
+        XCTAssertEqual(store.checkup?.progress, "68%")
+    }
+
+    func testCheckupChangesShowAtOnce() async throws {
+        let store = CheckupStore()
+        await store.load()
+        let tick = try appFinding("s1", in: store)
+        store.setMode("off")
+        store.want(tick, true)
+        store.setNotify(false)
+        XCTAssertEqual(store.mode, "off")
+        XCTAssertEqual(store.state(of: tick), CheckupStore.wanted)
+        XCTAssertFalse(store.notify)
+        XCTAssertEqual(store.checkup?.mode, "even", "the server has not answered yet")
+        try await wait("all confirmed") { store.checkup?.notify == false }
+        XCTAssertEqual(store.checkup?.state, "off")
+        XCTAssertNil(store.checkup?.nextAt)
+        XCTAssertEqual(try appFinding("s1", in: store).state, CheckupStore.wanted)
+        store.want(try appFinding("s1", in: store), nil)
+        try await wait("open again") { try! self.appFinding("s1", in: store).state == CheckupStore.new }
+        XCTAssertEqual(store.refusals, [:])
+        // the server refuses this one: it goes back and says why
+        let search = try appFinding("f3", in: store)
+        store.want(search, false)
+        XCTAssertEqual(store.state(of: search), CheckupStore.notWanted)
+        try await wait("refused") { store.refused == 1 }
+        XCTAssertEqual(store.state(of: search), CheckupStore.new)
+        XCTAssertEqual(store.refusals["f3"], "The list could not be saved.")
+    }
+
+    func testCheckupDetailAndOlderServer() async throws {
+        let store = CheckupStore()
+        await store.load()
+        for finding in try XCTUnwrap(store.checkup).findings { await store.loadDetail(finding.id) }
+        XCTAssertEqual(store.detailErrors, [:])
+        let lines = PatchLine.read(try XCTUnwrap(store.details["s1"]?.patch))
+        XCTAssertEqual(lines.map(\.kind), [.file, .same, .removed, .added, .same])
+        XCTAssertEqual(lines.map(\.text), ["TickLog.swift", "    mutating func undo(_ name: String) {", "        ticks[name] = nil", "        ticks[name]?.removeLast()", "    }"])
+        await store.loadDetail("nothing")
+        XCTAssertEqual(store.detailErrors["nothing"], "This finding is no longer there.")
+        SampleMode.words = ["older"]
+        await store.load()
+        XCTAssertTrue(store.unsupported)
+        XCTAssertNil(store.checkup)
+        XCTAssertEqual(store.unseen.count, 0)
+    }
+
+    func testPatchLinesThatLookLikeHeaders() {
+        let patch = "words\ndiff --git a/a b.swift b/a b.swift\n--- a/a b.swift\n+++ b/a b.swift\t\n@@ -1,2 +1,1 @@\n--- old\n+++ new\n@@ -9,1 +8,1 @@\n x\n\\ No newline at end of file\n"
+        XCTAssertEqual(PatchLine.read(patch).map(\.kind), [.file, .removed, .added, .gap, .same])
+        XCTAssertEqual(PatchLine.read(patch)[1].text, "-- old")
+    }
+
+    /// What the service sends, as its own tests print it.
+    func testCheckupFromTheService() throws {
+        let sent = #"{"mode":"even","modes":[{"id":"off","name":"Off","detail":"d"}],"state":"working","line":"Playing","nextAt":null,"looked":3,"total":3,"notify":true,"night":{"startedAt":"2026-12-29T02:00:00.00039124+05:30","running":true,"lines":["l"],"parts":[{"app":"A","area":"B","found":0}],"troubles":[]},"findings":[{"id":"f1","app":"A","area":"B","title":"T","kind":"Wrong result","serious":true,"state":"new","foundAt":"2026-12-29T02:00:00.00693553+05:30","hasFix":true}]}"#
+        let checkup = try APIClient.decode(Checkup.self, from: Data(sent.utf8))
+        XCTAssertEqual(checkup.progress, "100%")
+        XCTAssertNil(try APIClient.decode(Checkup.self, from: Data(#"{"mode":"off","modes":[],"state":"off","line":"Off","nextAt":null,"looked":0,"total":0,"notify":true,"night":null,"findings":[]}"#.utf8)).progress)
+        let body = try JSONEncoder().encode(CheckupChange(finding: "f1", want: "no"))
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["finding": "f1", "want": "no"])
     }
 }

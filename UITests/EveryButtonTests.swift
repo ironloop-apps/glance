@@ -574,6 +574,74 @@ final class EveryButtonTests: XCTestCase {
         snap("ai-older-server")
     }
 
+    // MARK: App check-up
+
+    func testCheckup() {
+        launch("healthy")
+        title("All good")
+        // on Home while it is new, and not counted as a problem
+        button("3 new findings in your apps", contains: true).tap()
+        title("App check-up")
+        see("Waits for the night")
+        let dial = app.segmentedControls.firstMatch
+        XCTAssertTrue(dial.buttons["Even"].isSelected)
+        snap("checkup")
+        dial.buttons["Off"].tap()
+        see("Your apps are not being looked at")
+        XCTAssertTrue(dial.buttons["Off"].isSelected)
+        snap("checkup-off")
+        dial.buttons["Easy"].tap()
+        see("Waits for the night")
+        button("Undoing one tick", contains: true).tap()
+        title("Tasks, Reminders")
+        see("Tick the same reminder twice")
+        snap("checkup-finding")
+        button("Show the code").tap()
+        see("Added:")
+        snap("checkup-code")
+        let want = button("Want it")
+        want.tap()
+        becomes(want, "isSelected == true", "marked")
+        snap("checkup-wanted")
+        back()
+        see("For the next version")
+        // the server refuses this one: it goes back and says why
+        button("An empty search", contains: true).tap()
+        button("Not wanted").tap()
+        see("Not changed. The list could not be saved.")
+        XCTAssertFalse(app.buttons["Not wanted"].firstMatch.isSelected)
+        snap("checkup-refused")
+        back()
+        button("Sorting by author", contains: true).tap()
+        let not = button("Not wanted")
+        not.tap()
+        becomes(not, "isSelected == true", "turned down")
+        not.tap()
+        becomes(not, "isSelected == false", "open again")
+        not.tap()
+        becomes(not, "isSelected == true", "turned down again")
+        back()
+        let message = reach(app.switches["Morning message"].firstMatch, "the message")
+        flip(message)
+        becomes(message, "value == '0'", "off")
+        snap("checkup-lower")
+        for _ in 0..<4 { app.swipeDown(velocity: .fast) }
+        reach(any("Not wanted", contains: true), "what was turned down").tap()
+        see("Sorting by author")
+        // seen: Home says nothing more, the AI tab keeps the way in
+        tab("Home")
+        gone("new findings in your apps")
+        tab("AI")
+        if !any("1 to decide", contains: true).waitForExistence(timeout: 3) { back() }
+        see("Easy, 1 to decide")
+        snap("ai-checkup")
+        launch("healthy,older")
+        title("All good")
+        XCTAssertFalse(any("findings in your apps", contains: true).exists)
+        app.open(URL(string: "glance://check-up")!)
+        see("Not on this server yet")
+    }
+
     // MARK: Links
 
     func testLinks() {
@@ -591,7 +659,7 @@ final class EveryButtonTests: XCTestCase {
         app.open(URL(string: "glance://action/not-there")!)
         XCTAssertTrue(app.alerts["Unknown action"].waitForExistence(timeout: 10))
         app.alerts.buttons["OK"].tap()
-        for (link, name) in [("services", "Services"), ("server", "Server"), ("ai", "AI"), ("apps", "Install apps"), ("watch-next", "Tonight"), ("home", "All good")] {
+        for (link, name) in [("services", "Services"), ("server", "Server"), ("ai", "AI"), ("check-up", "App check-up"), ("apps", "Install apps"), ("watch-next", "Tonight"), ("home", "All good")] {
             app.open(URL(string: "glance://\(link)")!)
             title(name)
         }
@@ -622,6 +690,13 @@ final class EveryButtonTests: XCTestCase {
             app.swipeUp()
             snap("background-\(part)-\(suffix)")
         }
+        app.open(URL(string: "glance://check-up")!)
+        title("App check-up")
+        sleep(1)
+        snap("checkup-\(suffix)")
+        button("Undoing one tick", contains: true).tap()
+        see("Undo takes away the last tick only.")
+        snap("checkup-finding-\(suffix)")
     }
 
     func testDark() {
@@ -674,6 +749,17 @@ final class EveryButtonTests: XCTestCase {
         for part in 1...4 {
             app.swipeUp()
             snap("background-largest-\(part)")
+        }
+        app.open(URL(string: "glance://check-up")!)
+        title("App check-up")
+        sleep(1)
+        snap("checkup-largest")
+        button("Undoing one tick", contains: true).tap()
+        sleep(1)
+        snap("checkup-finding-largest")
+        for part in 1...3 {
+            app.swipeUp()
+            snap("checkup-finding-largest-\(part)")
         }
     }
 

@@ -7,10 +7,12 @@ struct HomeView: View {
     let services: ServicesStore
     let actions: ActionsStore
     let ai: AIStore
+    let checkup: CheckupStore
     @Binding var showingSettings: Bool
     @Binding var settingsEdited: Bool
     let open: (HomePlace) -> Void
     let openAI: () -> Void
+    let openCheckup: () -> Void
     let settingsClosed: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -40,7 +42,7 @@ struct HomeView: View {
 
     private var findings: [Finding] {
         guard let current = status.status else { return [] }
-        return Findings.all(in: current, ai: ai.status)
+        return Findings.all(in: current, ai: ai.status, checkup: checkup.unseen)
     }
 
     // MARK: Verdict
@@ -129,7 +131,8 @@ struct HomeView: View {
         async let s: Void = status.load()
         async let a: Void = actions.load()
         async let m = ai.load()
-        _ = await (s, a, m)
+        async let c = checkup.load()
+        _ = await (s, a, m, c)
     }
 
     private func offline(_ problem: String) -> some View {
@@ -189,8 +192,7 @@ struct HomeView: View {
                     ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
                         if index > 0 { rowDivider }
                         Button { go(note.target) } label: {
-                            InfoRow(icon: note.target == .ai ? "sparkles" : "creditcard.fill",
-                                    area: note.target == .ai ? AreaColor.ai : AreaColor.renewals,
+                            InfoRow(icon: icon(of: note.target).symbol, area: icon(of: note.target).color,
                                     title: note.title, detail: note.detail) { Chevron() }
                         }
                         .buttonStyle(PressableStyle())
@@ -198,6 +200,14 @@ struct HomeView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func icon(of target: Finding.Target) -> (symbol: String, color: Color) {
+        switch target {
+        case .ai: ("sparkles", AreaColor.ai)
+        case .checkup: ("stethoscope", AreaColor.checkup)
+        default: ("creditcard.fill", AreaColor.renewals)
         }
     }
 
@@ -211,6 +221,7 @@ struct HomeView: View {
         case .server: open(.server)
         case .renewals: open(.renewals)
         case .ai: openAI()
+        case .checkup: openCheckup()
         }
     }
 
