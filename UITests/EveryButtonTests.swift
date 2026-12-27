@@ -447,7 +447,11 @@ final class EveryButtonTests: XCTestCase {
     /// Scrolls until it is there: a list makes only the rows near the screen.
     @discardableResult
     private func reach(_ element: XCUIElement, _ name: String, line: UInt = #line) -> XCUIElement {
-        for _ in 0..<10 where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
+        // Beside the tab bar: on its side a phone's bar is where swipeUp() begins, and the page doesn't move.
+        for _ in 0..<14 where !(element.exists && element.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.72))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.3)))
+        }
         XCTAssertTrue(element.exists && element.isHittable, "never reached: \(name)", line: line)
         // clear of the tab bar
         if element.frame.midY > app.frame.height * 0.72 {
