@@ -18,6 +18,7 @@ actor SampleServer {
     private var ai = SampleData.object(SampleData.aiJSON)
     private var background = SampleData.object(SampleData.backgroundJSON)
     private var checkup = SampleData.object(SampleData.checkupJSON)
+    private var bookPool = false
     private var watch = SampleData.object(SampleData.watchNextJSON)
     private var picksDone: Date?
     private var filterPaused = false
@@ -78,6 +79,13 @@ actor SampleServer {
             if body["work"] as? String == "timeline" { return json(["error": "the book server is not answering"], code: 502) }
             changeBackground(body)
             return json(background)
+        case (_, "/api/v1/bookpool") where SampleMode.has("older"): return text(404, "404 page not found")
+        case (_, "/api/v1/bookpool"):
+            if let on = body["on"] as? Bool {
+                try await pause(0.5)
+                bookPool = on
+            }
+            return json(["on": bookPool, "count": 9412, "line": bookPool ? "9,412 novels to choose from" : "Off, 9,412 novels kept"])
         case (_, _) where path.hasPrefix("/api/v1/checkup"): return try await checkup(request.httpMethod ?? "GET", parts, body)
         default:
             return try await more(request.httpMethod ?? "GET", path, parts, body)

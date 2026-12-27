@@ -207,6 +207,15 @@ struct APIClient {
         return try Self.decode(Checkup.self, from: data)
     }
 
+    func bookPool() async throws -> BookPool {
+        try await get("/api/v1/bookpool")
+    }
+
+    func changeBookPool(on: Bool) async throws -> BookPool {
+        let data = try await send(path: "/api/v1/bookpool", method: "POST", body: try JSONEncoder().encode(["on": on]))
+        return try Self.decode(BookPool.self, from: data)
+    }
+
     private func get<T: Decodable>(_ path: String) async throws -> T {
         let data = try await send(path: path, method: "GET")
         return try Self.decode(T.self, from: data)

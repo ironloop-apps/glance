@@ -30,6 +30,7 @@ struct RootView: View {
     @State private var ai = AIStore()
     @State private var background = BackgroundStore()
     @State private var checkup = CheckupStore()
+    @State private var books = BookPoolStore()
     @State private var watch = WatchNextStore()
     @State private var apps = SideloadStore()
 
@@ -71,7 +72,7 @@ struct RootView: View {
                 NavigationStack { WatchNextView(store: watch) }
             }
             Tab("AI", systemImage: "sparkles", value: AppTab.ai) {
-                NavigationStack(path: $aiPath) { AIView(store: ai, background: background, checkup: checkup) }
+                NavigationStack(path: $aiPath) { AIView(store: ai, background: background, checkup: checkup, books: books) }
             }
         }
         .tabViewStyle(.sidebarAdaptable)

@@ -21,7 +21,8 @@ Four tabs; the reasons are in [redesign.md](redesign.md).
   the findings, and each one with what happens, how to see it and the change, for "Want it" or
   "Not wanted". Those only mark a finding: nothing is built or released by itself. Home shows
   a note while there are new findings you haven’t seen on this device. `GET` and `POST /api/v1/checkup`,
-  `GET /api/v1/checkup/<id>`; link `glance://check-up`.
+  `GET /api/v1/checkup/<id>`; link `glance://check-up`. Below it the switch of the **Book pool**, the
+  novels You Might Like is chosen from, and how many there are: `GET` and `POST /api/v1/bookpool`.
 - **Settings**: from the gear on Home.
 
 A running action, or the result it just had, is in the bar above the tabs on every tab. Links `glance://action/<id>` only ask; they never run anything.

@@ -580,6 +580,19 @@ final class EveryButtonTests: XCTestCase {
 
     // MARK: App check-up
 
+    func testBookPool() {
+        launch("healthy")
+        title("All good")
+        tab("AI")
+        let pool = reach(app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Book pool")).firstMatch, "Book pool")
+        XCTAssertEqual(pool.value as? String, "0", "off until somebody turns it on")
+        snap("bookpool-off")
+        flip(pool)
+        see("9,412 novels to choose from")
+        becomes(pool, "value == '1'", "on")
+        snap("bookpool-on")
+    }
+
     func testCheckup() {
         launch("healthy")
         title("All good")

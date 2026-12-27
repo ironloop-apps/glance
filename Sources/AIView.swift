@@ -8,6 +8,7 @@ struct AIView: View {
     let store: AIStore
     let background: BackgroundStore
     let checkup: CheckupStore
+    let books: BookPoolStore
 
     var body: some View {
         Group {
@@ -44,6 +45,7 @@ struct AIView: View {
                         }
                     }
                     CheckupSection(store: checkup)
+                    BookPoolSection(store: books)
                     BackgroundSections(store: background, assistant: store.status?.active)
                 }
                 .readableList()
@@ -77,6 +79,7 @@ struct AIView: View {
         .autoRefresh(every: .seconds(60)) {
             await store.load()
             await checkup.load()
+            await books.load()
         }
         .autoRefresh(every: .seconds(20)) { await background.load() }
         // it may wait for one assistant and not for the other
@@ -85,11 +88,13 @@ struct AIView: View {
         .sensoryFeedback(.error, trigger: store.refused)
         .sensoryFeedback(.error, trigger: background.refused)
         .sensoryFeedback(.error, trigger: checkup.refused)
+        .sensoryFeedback(.error, trigger: books.refused)
     }
 
     private var showList: Bool {
         store.status != nil
             || checkup.checkup != nil
+            || books.pool != nil
             || background.work != nil
             || (store.unsupported && ((!checkup.unsupported && checkup.loadError != nil) || (!background.unsupported && background.loadError != nil)))
     }
@@ -101,6 +106,35 @@ struct AIView: View {
         await background.load()
         await store.load()
         await checkup.load()
+        await books.load()
+    }
+}
+
+/// The switch of the book pool. The server without one shows none.
+private struct BookPoolSection: View {
+    let store: BookPoolStore
+
+    var body: some View {
+        if let pool = store.pool {
+            Section {
+                Toggle(isOn: Binding(get: { store.isOn }, set: { store.turn(on: $0) })) {
+                    HStack(spacing: 13) {
+                        AreaIcon(symbol: "books.vertical", color: AreaColor.books)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Book pool")
+                            // what it says is about before, until the server answers
+                            Text(pool.line).font(.subheadline).foregroundStyle(.secondary)
+                                .opacity(store.isChanging ? 0.4 : 1)
+                            if let refusal = store.refusal {
+                                Refusal(text: refusal, unsure: store.unsure, old: store.isChanging)
+                            }
+                        }
+                    }
+                }
+            } footer: {
+                Text("Novels from an open library, for You Might Like. They are compared with your books at home.")
+            }
+        }
     }
 }
 

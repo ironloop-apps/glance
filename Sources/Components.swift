@@ -164,6 +164,7 @@ enum AreaColor {
     static let ai = Color.purple
     static let apps = Color.cyan
     static let checkup = Color.teal
+    static let books = Color.orange
 
     /// From a group's or an action's own words, since the server sends no colours.
     static func of(_ text: String) -> Color {

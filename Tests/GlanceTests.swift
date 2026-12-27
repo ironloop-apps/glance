@@ -1023,6 +1023,44 @@ extension GlanceTests {
         XCTAssertEqual(store.unseen.count, 0)
     }
 
+    func testBookPoolSwitch() async throws {
+        let server = SampleServer()
+        var answer: ((URLRequest) async throws -> (Data, Int))?
+        APIClient.stand = { request in
+            if request.httpMethod == "POST", let answer { return try await answer(request) }
+            return try await server.answer(request)
+        }
+        let store = BookPoolStore()
+        XCTAssertFalse(store.isOn)
+        await store.load()
+        XCTAssertEqual(store.pool, BookPool(on: false, count: 9412, line: "Off, 9,412 novels kept"))
+        store.turn(on: true)
+        XCTAssertTrue(store.isOn, "shows at once")
+        XCTAssertTrue(store.isChanging)
+        try await wait("confirmed") { !store.isChanging }
+        XCTAssertEqual(store.pool?.line, "9,412 novels to choose from")
+        XCTAssertNil(store.refusal)
+        // refused: it goes back and says why, until things are as they were wanted
+        answer = { _ in (Data(#"{"error":"the collecting machine is not answering"}"#.utf8), 502) }
+        store.turn(on: false)
+        try await wait("refused") { !store.isChanging }
+        XCTAssertTrue(store.isOn)
+        XCTAssertEqual(store.refusal, "The collecting machine is not answering.")
+        XCTAssertEqual(store.refused, 1)
+        // the answer is lost but the change was made
+        answer = { request in
+            _ = try await server.answer(request)
+            throw APIError.transport("The request timed out.", .timedOut)
+        }
+        store.turn(on: false)
+        try await wait("made all the same") { !store.isChanging }
+        XCTAssertFalse(store.isOn)
+        XCTAssertNil(store.refusal)
+        SampleMode.words = ["older"]
+        await store.load()
+        XCTAssertNil(store.pool, "an older server shows no row")
+    }
+
     func testPatchLinesThatLookLikeHeaders() {
         let patch = "words\ndiff --git a/a b.swift b/a b.swift\n--- a/a b.swift\n+++ b/a b.swift\t\n@@ -1,2 +1,1 @@\n--- old\n+++ new\n@@ -9,1 +8,1 @@\n x\n\\ No newline at end of file\n"
         let lines = PatchLine.read(patch)
