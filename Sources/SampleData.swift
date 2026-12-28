@@ -218,12 +218,12 @@ enum SampleData {
         },
         "jobs": [
           {"job":"daily","started_at":"2026-10-02T22:00:01Z","duration_s":315,"result":"ok","snapshot_id":"c676dd4b","destinations":{"nas":"ok","offsite":"ok"}},
-          {"job":"weekly","started_at":"2026-10-01T03:00:02Z","duration_s":1180,"result":"partial","snapshot_id":"7f21ac90","destinations":{"nas":"ok","offsite":"failed"}}
+          {"job":"weekly","started_at":"2026-10-01T03:00:02Z","duration_s":1180,"result":"partial","snapshot_id":"7f21ac90","destinations":{"proton":"ok","b2":"failed"}}
         ],
         "history": [
           {"job":"weekly","started_at":"2026-09-24T03:00:02Z","duration_s":1102,"result":"ok","snapshot_id":"51b0e2aa","destinations":{"nas":"ok","offsite":"ok"}},
           {"job":"daily","started_at":"2026-09-30T22:00:01Z","duration_s":419,"result":"ok","snapshot_id":"d9e6a09f","destinations":{"nas":"ok","offsite":"ok"}},
-          {"job":"weekly","started_at":"2026-10-01T03:00:02Z","duration_s":1180,"result":"partial","snapshot_id":"7f21ac90","destinations":{"nas":"ok","offsite":"failed"}},
+          {"job":"weekly","started_at":"2026-10-01T03:00:02Z","duration_s":1180,"result":"partial","snapshot_id":"7f21ac90","destinations":{"proton":"ok","b2":"failed"}},
           {"job":"daily","started_at":"2026-10-02T22:00:01Z","duration_s":315,"result":"ok","snapshot_id":"c676dd4b","destinations":{"nas":"ok","offsite":"ok"}}
         ],
         "next_run": "2026-10-03T22:00:00Z"

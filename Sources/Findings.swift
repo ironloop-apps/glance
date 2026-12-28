@@ -93,8 +93,12 @@ enum Findings {
             case .failed:
                 found.append(Finding(id: id, level: .broken, title: "\(name) backup failed", detail: "\(when).", target: .backups))
             case .partial:
+                // Only the B2 copy counts. Proton is a spare that fails now and then; the Backups page still shows it.
+                let b2Missed = run.failedDestinations.contains { $0.lowercased() == "b2" }
+                let onlySpare = !run.failedDestinations.isEmpty && !b2Missed
+                if onlySpare { break }
                 let detail = missed.isEmpty ? "Finished with errors. \(when)." : "Did not reach \(missed). \(when)."
-                found.append(Finding(id: id, level: .warning, title: "\(name) backup is incomplete", detail: detail, target: .backups))
+                found.append(Finding(id: id, level: b2Missed ? .broken : .warning, title: "\(name) backup is incomplete", detail: detail, target: .backups))
             case .ok where backup.isStale(run, now: now):
                 found.append(Finding(id: id, level: .warning, title: "\(name) backup is overdue", detail: "Last ran \(DateText.inline(run.startedAt, now: now)).", target: .backups))
             case .ok, .running, .unknown:

@@ -217,6 +217,18 @@ final class GlanceTests: XCTestCase {
         XCTAssertFalse(URLError.Code.timedOut.isOffline)
     }
 
+    func testOnlyTheB2BackupCounts() throws {
+        func weekly(proton: String, b2: String) throws -> Finding? {
+            let json = SampleData.json.replacingOccurrences(of: #""destinations":{"proton":"ok","b2":"failed"}"#,
+                                                            with: #""destinations":{"proton":"\#(proton)","b2":"\#(b2)"}"#)
+            let status = try APIClient.decode(Status.self, from: Data(json.utf8))
+            return Findings.all(in: status, ai: nil).first { $0.id == "backup-weekly" }
+        }
+        XCTAssertNil(try weekly(proton: "failed", b2: "ok"), "a failed spare copy is not a finding")
+        XCTAssertEqual(try weekly(proton: "ok", b2: "failed")?.level, .broken)
+        XCTAssertEqual(try weekly(proton: "failed", b2: "failed")?.level, .broken)
+    }
+
     func testLostAnswerIsNotAFailure() {
         XCTAssertTrue(APIError.transport("x", .timedOut).isLostAnswer)
         XCTAssertTrue(APIError.transport("x", .networkConnectionLost).isLostAnswer)
