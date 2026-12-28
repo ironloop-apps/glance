@@ -134,6 +134,10 @@ enum Findings {
                                      title: "\(host.name) disk is \(percent)% full", detail: "", target: .server))
             }
         }
+        if status.hostsError != nil {
+            found.append(Finding(id: "hosts-error", level: .note, title: "Machine data can't be read",
+                                 detail: "The other machines are not shown.", target: .server))
+        }
         if let error = status.system.error {
             found.append(Finding(id: "system-error", level: .warning, title: "Can't check the server", detail: error, target: .server))
         }

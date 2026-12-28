@@ -229,6 +229,15 @@ final class GlanceTests: XCTestCase {
         XCTAssertEqual(try weekly(proton: "failed", b2: "failed")?.level, .broken)
     }
 
+    func testUnreadableMachineDataIsAQuietNote() throws {
+        let json = SampleData.json.replacingOccurrences(of: #""generated_at": "2026-10-03T12:39:57.123Z","#,
+                                                        with: #""generated_at": "2026-10-03T12:39:57.123Z", "hosts_error": "Machine data can't be read.","#)
+        let status = try APIClient.decode(Status.self, from: Data(json.utf8))
+        XCTAssertEqual(Findings.all(in: status, ai: nil).first { $0.id == "hosts-error" }?.level, .note)
+        let plain = try APIClient.decode(Status.self, from: Data(SampleData.json.utf8))
+        XCTAssertNil(Findings.all(in: plain, ai: nil).first { $0.id == "hosts-error" })
+    }
+
     func testLostAnswerIsNotAFailure() {
         XCTAssertTrue(APIError.transport("x", .timedOut).isLostAnswer)
         XCTAssertTrue(APIError.transport("x", .networkConnectionLost).isLostAnswer)

@@ -8,6 +8,8 @@ struct Status: Decodable {
     let uptime: Uptime?
     let renewals: Renewals?
     let hosts: [HostSystem]?
+    /// Set when the machine data is set up but could not be read.
+    let hostsError: String?
 }
 
 struct Uptime: Decodable {
