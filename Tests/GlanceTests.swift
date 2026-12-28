@@ -217,6 +217,17 @@ final class GlanceTests: XCTestCase {
         XCTAssertFalse(URLError.Code.timedOut.isOffline)
     }
 
+    func testLostAnswerIsNotAFailure() {
+        XCTAssertTrue(APIError.transport("x", .timedOut).isLostAnswer)
+        XCTAssertTrue(APIError.transport("x", .networkConnectionLost).isLostAnswer)
+        XCTAssertTrue(APIError.server(502).isLostAnswer)
+        XCTAssertTrue(APIError.server(504, nil).isLostAnswer)
+        XCTAssertFalse(APIError.server(502, "Cannot reach docker.").isLostAnswer, "words of its own are a real answer")
+        XCTAssertFalse(APIError.server(404).isLostAnswer)
+        XCTAssertFalse(APIError.unauthorized.isLostAnswer)
+        XCTAssertFalse(APIError.transport("x", .cannotConnectToHost).isLostAnswer)
+    }
+
     func testActionRouteRejectsNestedPaths() throws {
         XCTAssertEqual(Route(url: try XCTUnwrap(URL(string: "glance://action/backup-now"))), .action("backup-now"))
         XCTAssertEqual(Route(url: try XCTUnwrap(URL(string: "glance://action/backup-now/"))), .action("backup-now"))

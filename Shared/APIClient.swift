@@ -24,6 +24,16 @@ enum APIError: LocalizedError {
         }
     }
 
+    /// True when the answer got lost but the request may have taken effect: the connection dropped or timed out,
+    /// or a gateway answered 502/503/504 with no words of its own.
+    var isLostAnswer: Bool {
+        switch self {
+        case .transport(_, let code): code?.isLostOrTimedOut == true
+        case .server(let code, nil): [502, 503, 504].contains(code)
+        default: false
+        }
+    }
+
     /// True when the request could not have taken effect on the server.
     var isDefiniteRefusal: Bool {
         switch self {

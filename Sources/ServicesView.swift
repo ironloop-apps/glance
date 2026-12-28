@@ -81,11 +81,11 @@ final class ServicesStore {
             do {
                 // answered only once it is back, so it can be restarted again right away
                 try await server.client.restart(service: name)
-            } catch APIError.transport(_, let code) where code?.isLostOrTimedOut == true {
-                // restarting what carries the connection drops the answer, not the restart
+            } catch let error as APIError where error.isLostAnswer {
+                // restarting what carries the connection (the server, the socket proxy, nginx) drops the answer, not the restart
                 markRecentlyRestarted(name)
                 errorTitle = "No answer to the restart"
-                lastError = "The connection dropped before the server answered. \(name) may have restarted; its state here will tell."
+                lastError = "The server did not answer. \(name) may have restarted; its state here will tell."
             } catch {
                 errorTitle = "Restart failed"
                 lastError = "\(name): \(error.localizedDescription)"
