@@ -87,7 +87,7 @@ enum Findings {
         for run in backup.latestRuns {
             let name = run.job.capitalized
             let when = DateText.moment(run.startedAt, now: now)
-            let missed = run.failedDestinations.joined(separator: ", ")
+            let missed = run.failedDestinationNames
             let id = "backup-\(run.job)"
             switch run.result {
             case .failed:

@@ -226,6 +226,7 @@ final class GlanceTests: XCTestCase {
         }
         XCTAssertNil(try weekly(proton: "failed", b2: "ok"), "a failed spare copy is not a finding")
         XCTAssertEqual(try weekly(proton: "ok", b2: "failed")?.level, .broken)
+        XCTAssertEqual(try weekly(proton: "failed", b2: "failed")?.detail.hasPrefix("Did not reach B2, Proton."), true)
         XCTAssertEqual(try weekly(proton: "failed", b2: "failed")?.level, .broken)
     }
 

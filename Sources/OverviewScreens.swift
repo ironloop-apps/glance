@@ -74,7 +74,7 @@ struct BackupRow: View {
                     Text("Overdue").font(.subheadline).foregroundStyle(.orange)
                 }
                 if !run.failedDestinations.isEmpty {
-                    Text("Did not reach \(run.failedDestinations.joined(separator: ", "))")
+                    Text("Did not reach \(run.failedDestinationNames)")
                         .font(.subheadline)
                         .foregroundStyle(.orange)
                 }

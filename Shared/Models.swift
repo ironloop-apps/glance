@@ -117,6 +117,13 @@ struct BackupRun: Decodable, Identifiable {
 
     var id: String { "\(job)-\(startedAt.timeIntervalSince1970)" }
 
+    /// The same as people write them: "B2", "Proton".
+    var failedDestinationNames: String {
+        failedDestinations.map { name -> String in
+            name.count <= 3 ? name.uppercased() : name.prefix(1).uppercased() + String(name.dropFirst())
+        }.joined(separator: ", ")
+    }
+
     /// Destinations that did not succeed, for the partial-failure summary.
     var failedDestinations: [String] {
         (destinations ?? [:]).filter { $0.value != "ok" }.keys.sorted()
