@@ -19,7 +19,11 @@ struct AIChoice: Decodable, Identifiable {
     let today: Int?
     /// Empty when the provider has no limit or does not report one.
     let quota: [AIQuota]?
+    /// The sign-ins the server can answer with, when it has several. `quota` is that of the one in use.
+    var accounts: [AIAccount]? = nil
 
+    /// Shown one by one only when there is more than one.
+    var severalAccounts: [AIAccount] { (accounts?.count ?? 0) > 1 ? accounts ?? [] : [] }
     var quotas: [AIQuota] { quota ?? [] }
     /// The limit closest to running out.
     var tightest: AIQuota? { quotas.max { $0.usedPercent < $1.usedPercent } }
@@ -27,6 +31,26 @@ struct AIChoice: Decodable, Identifiable {
     var shares: [AIQuota] {
         var seen = Set<String>()
         return quotas.filter { $0.background != nil && seen.insert($0.label).inserted }
+    }
+}
+
+/// One sign-in at a provider. The server moves on to the next when one is used up.
+struct AIAccount: Decodable, Identifiable {
+    let label: String
+    let signedIn: Bool
+    let inUse: Bool
+    let quota: [AIQuota]?
+    /// When a used up one is tried again.
+    let backAt: Date?
+
+    var id: String { label }
+    var quotas: [AIQuota] { quota ?? [] }
+
+    func state(now: Date = Date()) -> String {
+        if !signedIn { return "Not signed in" }
+        if inUse { return "Answering" }
+        if let backAt, backAt > now { return "Tried again \(DateText.inline(backAt, now: now))" }
+        return "Ready"
     }
 }
 

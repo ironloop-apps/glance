@@ -22,6 +22,21 @@ final class GlanceTests: XCTestCase {
         }
     }
 
+    func testSeveralSignInsOfOneAI() async throws {
+        let ai = try await AppSettings.shared.client.ai()
+        let gemini = try XCTUnwrap(ai.choices.first { $0.id == "gemini" })
+        XCTAssertEqual(gemini.severalAccounts.map { $0.state() }, ["Answering", "Ready"])
+        XCTAssertEqual(gemini.severalAccounts.map(\.quotas.count), [4, 2])
+        XCTAssertTrue(ai.choices.filter { $0.id != "gemini" }.allSatisfy(\.severalAccounts.isEmpty), "one sign-in shows as before")
+        let now = Date()
+        func state(_ signedIn: Bool, _ backAt: Date?) -> String {
+            AIAccount(label: "A", signedIn: signedIn, inUse: false, quota: nil, backAt: backAt).state(now: now)
+        }
+        XCTAssertEqual(state(false, nil), "Not signed in")
+        XCTAssertTrue(state(true, now.addingTimeInterval(600)).hasPrefix("Tried again "))
+        XCTAssertEqual(state(true, now.addingTimeInterval(-5)), "Ready")
+    }
+
     func testSampleAnswersDecode() async throws {
         let client = AppSettings.shared.client
         let status = try await client.status()

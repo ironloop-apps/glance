@@ -95,7 +95,8 @@ enum SampleData {
       "provider": "local",
       "choices": [
         {"id":"local","label":"Local","available":true,"model":"small-model","detail":"","today":12,"quota":[]},
-        {"id":"gemini","label":"Gemini","available":true,"model":"fast-model-2.5-flash-lite-preview","detail":"","today":3,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z","background":{"percent":71,"answers":240,"others":31}},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z","background":{"percent":88,"answers":3120,"others":402}}]},
+        {"id":"gemini","label":"Gemini","available":true,"model":"fast-model-2.5-flash-lite-preview","detail":"","today":3,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z","background":{"percent":71,"answers":240,"others":31}},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z","background":{"percent":88,"answers":3120,"others":402}}],
+         "accounts":[{"label":"Pro account","signedIn":true,"inUse":true,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z"},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z"},{"label":"Claude, 5 hours","usedPercent":2,"resetsAt":null},{"label":"Claude, week","usedPercent":1,"resetsAt":null}]},{"label":"Spare account","signedIn":true,"inUse":false,"quota":[{"label":"5 hours","usedPercent":0,"resetsAt":null},{"label":"Week","usedPercent":37,"resetsAt":"2026-10-05T09:00:00Z"}]}]},
         {"id":"claude","label":"Claude","available":true,"model":"strong-model","detail":"","today":0,"quota":[{"label":"5 hours","usedPercent":62,"resetsAt":"2026-10-03T14:40:00Z"},{"label":"Week","usedPercent":91,"resetsAt":"2026-10-08T09:00:00Z"}]}
       ]
     }

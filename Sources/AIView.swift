@@ -182,7 +182,14 @@ private struct AIChoiceCard: View {
                 }
             }
             messages
-            ForEach(choice.quotas) { QuotaMeter(quota: $0, tint: choice.color) }
+            if choice.severalAccounts.isEmpty {
+                ForEach(choice.quotas) { QuotaMeter(quota: $0, tint: choice.color) }
+            } else {
+                ForEach(choice.severalAccounts) { account in
+                    Divider()
+                    AccountRows(account: account, tint: choice.color)
+                }
+            }
         }
         .listRowInsets(EdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18))
         .animation(.default, value: testing)
@@ -260,7 +267,7 @@ private struct AIChoiceCard: View {
             if let detail = choice.detail, !detail.isEmpty {
                 Text(detail).font(.subheadline).foregroundStyle(inUse ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             }
-        } else if choice.quotas.isEmpty {
+        } else if choice.quotas.isEmpty, choice.severalAccounts.isEmpty {
             Text(noQuota)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -268,9 +275,39 @@ private struct AIChoiceCard: View {
     }
 }
 
+/// One sign-in of a provider that has several: its name, what it is doing, and its limits.
+private struct AccountRows: View {
+    let account: AIAccount
+    let tint: Color
+
+    private var stateColor: AnyShapeStyle { account.signedIn ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    name
+                    Spacer(minLength: 0)
+                    state
+                }
+                VStack(alignment: .leading, spacing: 1) { name; state }
+            }
+            .accessibilityElement(children: .combine)
+            ForEach(account.quotas) { QuotaMeter(quota: $0, tint: tint, account: account.label) }
+            if account.signedIn, account.quotas.isEmpty {
+                Text("Quota not reported.").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var name: some View { Text(account.label).font(.headline) }
+    private var state: some View { Text(account.state()).font(.subheadline).foregroundStyle(stateColor) }
+}
+
 private struct QuotaMeter: View {
     let quota: AIQuota
     let tint: Color
+    var account: String? = nil
 
     private var used: String { "\(Int(quota.usedPercent.rounded()))% used" }
     private var resets: String? {
@@ -286,7 +323,7 @@ private struct QuotaMeter: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(quota.label) limit")
+        .accessibilityLabel([account, "\(quota.label) limit"].compactMap { $0 }.joined(separator: ", "))
         .accessibilityValue([used, resets].compactMap { $0 }.joined(separator: ", "))
     }
 }
