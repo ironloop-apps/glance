@@ -19,7 +19,8 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "26.1"
-    sources: [Sources, Shared]
+    # the share screen too: tests open it inside the app, a real share sheet is out of their reach
+    sources: [Sources, Shared, ShareExtension/ShareView.swift]
     dependencies:
       - target: GlanceShare
     settings:

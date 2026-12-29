@@ -250,6 +250,25 @@ struct CaptureTargetList: Decodable {
     let targets: [CaptureTarget]
 }
 
+/// A place that knows what to do with the very thing that was shared.
+struct CaptureSuggestion: Decodable, Identifiable {
+    let id: String
+    let label: String
+    let title: String?
+    let detail: String?
+    let icon: String?
+    /// It is there already: nothing to send.
+    let done: Bool?
+
+    var isDone: Bool { done ?? false }
+    /// "The Lamp · Royal Road"
+    var about: String { [title, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
+struct CaptureSuggestionList: Decodable {
+    let suggestions: [CaptureSuggestion]
+}
+
 struct CaptureResult: Decodable {
     let target: String
     let ok: Bool

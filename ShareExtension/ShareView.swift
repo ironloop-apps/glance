@@ -7,11 +7,15 @@ struct ShareView: View {
 
     @State private var payload = CapturePayload()
     @State private var targets: [CaptureTarget] = []
+    @State private var suggestions: [CaptureSuggestion] = []
+    @State private var looking = false
     @State private var status: String?
     @State private var loading = true
     @State private var loadError: String?
     @State private var sending: String?
     @State private var sent = false
+    /// The suggested place it went to.
+    @State private var sentTo: String?
     @State private var settings = AppSettings.shared
 
     var body: some View {
@@ -43,7 +47,17 @@ struct ShareView: View {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    Section("Save to") {
+                    if looking {
+                        Section { HStack(spacing: 12) { ProgressView(); Text("Finding the right place…").foregroundStyle(.secondary) } }
+                    } else if !suggestions.isEmpty {
+                        Section("Best place") {
+                            ForEach(suggestions) { place in
+                                SuggestionRow(place: place, sending: sending == place.id, sent: sentTo == place.id) { send(to: place) }
+                                    .disabled(place.isDone || sending != nil || sent)
+                            }
+                        }
+                    }
+                    Section(suggestions.isEmpty ? "Save to" : "Or save to") {
                         ForEach(offered) { target in
                             Button {
                                 send(to: target)
@@ -87,7 +101,36 @@ struct ShareView: View {
             }
             .task {
                 payload = await load()
+                async let places: Void = look()
                 await loadTargets()
+                await places
+            }
+        }
+    }
+
+    /// An older server, or one that can't tell, suggests nothing: the list below is there anyway.
+    private func look() async {
+        guard settings.isConfigured, !payload.isEmpty else { return }
+        looking = true
+        suggestions = (try? await settings.client.captureLook(url: payload.url, text: payload.text, filename: payload.filename)) ?? []
+        looking = false
+    }
+
+    private func send(to place: CaptureSuggestion) {
+        sending = place.id
+        status = nil
+        Task {
+            defer { sending = nil }
+            do {
+                let result = try await settings.client.capture(
+                    to: place.id, url: payload.url, text: payload.text, filename: payload.filename, data: payload.data)
+                guard result.ok else { return status = result.detail ?? "Couldn't send it" }
+                sent = true
+                sentTo = place.id
+                try? await Task.sleep(for: .milliseconds(900))
+                done()
+            } catch {
+                status = error.localizedDescription
             }
         }
     }
@@ -147,5 +190,41 @@ struct ShareView: View {
                 status = error.localizedDescription
             }
         }
+    }
+}
+
+/// A place as one big button: what will happen, and with what.
+private struct SuggestionRow: View {
+    let place: CaptureSuggestion
+    let sending: Bool
+    let sent: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: place.icon ?? "house")
+                    .font(.title2)
+                    .foregroundStyle(place.isDone ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                    .frame(width: 34)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.label).font(.headline).foregroundStyle(place.isDone ? .secondary : .primary)
+                    if !place.about.isEmpty {
+                        Text(place.about).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+                if sending {
+                    ProgressView()
+                } else if sent || place.isDone {
+                    Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(.green)
+                        .accessibilityLabel(sent ? "Sent" : "Already there")
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 }

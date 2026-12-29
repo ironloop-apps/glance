@@ -18,6 +18,9 @@ final class AIStore {
     /// Counts finished switches, for the haptic.
     private(set) var switched = 0
     private(set) var refused = 0
+    /// Account switches on their way, by account: shown as they will be.
+    private(set) var turning: [String: Bool] = [:]
+    private(set) var accountRefusals: [String: String] = [:]
 
     /// Counts switches the server confirmed: an answer asked for before one is out of date.
     private var confirmations = 0
@@ -95,6 +98,36 @@ final class AIStore {
                 }
             } catch {
                 refuse(choice, error.localizedDescription)
+            }
+        }
+    }
+
+    func isOn(_ account: AIAccount) -> Bool { turning[account.id] ?? account.isOn }
+
+    /// One of an assistant's sign-ins on or off. The switch moves at once, and back if the server says no.
+    @MainActor
+    func turn(_ account: AIAccount, of choice: AIChoice, on: Bool) {
+        guard let key = account.key, turning.isEmpty, on != account.isOn else { return }
+        turning[key] = on
+        accountRefusals = [:]
+        Task {
+            defer { turning[key] = nil }
+            do {
+                status = try await server.client.switchAccount(key, of: choice.id, on: on)
+                confirmations += 1
+                loadError = nil
+                switched += 1
+            } catch APIError.transport(let message, _) {
+                // The answer was lost, maybe not the change: what is true now is asked.
+                if await load(), status?.choices.flatMap(\.severalAccounts).first(where: { $0.key == key })?.isOn == on {
+                    switched += 1
+                } else {
+                    accountRefusals[key] = message.asSentence
+                    refused += 1
+                }
+            } catch {
+                accountRefusals[key] = error.localizedDescription.asSentence
+                refused += 1
             }
         }
     }

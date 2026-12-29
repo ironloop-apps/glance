@@ -187,7 +187,7 @@ private struct AIChoiceCard: View {
             } else {
                 ForEach(choice.severalAccounts) { account in
                     Divider()
-                    AccountRows(account: account, tint: choice.color)
+                    AccountRows(account: account, choice: choice, store: store)
                 }
             }
         }
@@ -275,33 +275,45 @@ private struct AIChoiceCard: View {
     }
 }
 
-/// One sign-in of a provider that has several: its name, what it is doing, and its limits.
+/// One sign-in of a provider that has several: its switch, what it is doing, and its limits.
 private struct AccountRows: View {
     let account: AIAccount
-    let tint: Color
+    let choice: AIChoice
+    let store: AIStore
 
     private var stateColor: AnyShapeStyle { account.signedIn ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    name
-                    Spacer(minLength: 0)
-                    state
+            if account.key != nil {
+                Toggle(isOn: Binding(get: { store.isOn(account) }, set: { store.turn(account, of: choice, on: $0) })) { words }
+                    .tint(choice.color)
+                    .disabled(!store.turning.isEmpty)
+            } else {
+                words.accessibilityElement(children: .combine)
+            }
+            // One that is off keeps its limits in view: they say whether it is worth switching on.
+            Group {
+                ForEach(account.quotas) { QuotaMeter(quota: $0, tint: choice.color, account: account.label) }
+                if account.signedIn, account.quotas.isEmpty {
+                    Text("Quota not reported.").font(.subheadline).foregroundStyle(.secondary)
                 }
-                VStack(alignment: .leading, spacing: 1) { name; state }
             }
-            .accessibilityElement(children: .combine)
-            ForEach(account.quotas) { QuotaMeter(quota: $0, tint: tint, account: account.label) }
-            if account.signedIn, account.quotas.isEmpty {
-                Text("Quota not reported.").font(.subheadline).foregroundStyle(.secondary)
-            }
+            .opacity(store.isOn(account) ? 1 : 0.55)
         }
     }
 
-    private var name: some View { Text(account.label).font(.headline) }
-    private var state: some View { Text(account.state()).font(.subheadline).foregroundStyle(stateColor) }
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(account.label).font(.headline)
+            Text(account.state()).font(.subheadline).foregroundStyle(stateColor)
+                // what it says is about before, until the server answers
+                .opacity(store.turning[account.id] == nil ? 1 : 0.4)
+            if let refusal = store.accountRefusals[account.id] {
+                Text(refusal).font(.subheadline).foregroundStyle(.orange)
+            }
+        }
+    }
 }
 
 private struct QuotaMeter: View {

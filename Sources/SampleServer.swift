@@ -71,6 +71,18 @@ actor SampleServer {
             }
             ai["provider"] = body["provider"]
             return json(ai)
+        case ("POST", "/api/v1/ai/account"):
+            try await pause(0.8)
+            // this one it can't switch
+            if body["account"] as? String == "pro" { return json(["error": "Couldn't save the switch. Nothing was changed."], code: 500) }
+            ai["choices"] = (ai["choices"] as? [Object] ?? []).map { choice in
+                var choice = choice
+                choice["accounts"] = (choice["accounts"] as? [Object])?.map { account in
+                    account["id"] as? String == body["account"] as? String ? account.merging(["on": body["on"] ?? true]) { $1 } : account
+                }
+                return choice
+            }
+            return json(ai)
         case (_, "/api/v1/ai/background") where SampleMode.has("older"): return text(404, "404 page not found")
         case ("GET", "/api/v1/ai/background"): return json(background)
         case ("POST", "/api/v1/ai/background"):
@@ -86,10 +98,32 @@ actor SampleServer {
                 bookPool = on
             }
             return json(["on": bookPool, "count": 9412, "line": bookPool ? "9,412 novels to choose from" : "Off, 9,412 novels kept"])
+        case ("GET", "/api/v1/capture/targets"):
+            return json(["targets": [["id": "zipline", "label": "Zipline", "accepts": "file"], ["id": "memos", "label": "Memos", "accepts": "text"]]])
+        case ("POST", "/api/v1/capture/look"):
+            try await pause(0.6)
+            return json(["suggestions": look(body)])
+        case ("POST", _) where path.hasPrefix("/api/v1/capture/"):
+            try await pause(1.5)
+            return parts[3] == "book"
+                ? json(["target": "book", "ok": false, "detail": "Couldn't add the book. The file may be damaged."], code: 502)
+                : json(["target": parts[3], "ok": true])
         case (_, _) where path.hasPrefix("/api/v1/checkup"): return try await checkup(request.httpMethod ?? "GET", parts, body)
         default:
             return try await more(request.httpMethod ?? "GET", path, parts, body)
         }
+    }
+
+    private func look(_ body: Object) -> [Object] {
+        let link = body["url"] as? String ?? ""
+        if link.contains("royalroad") {
+            return [["id": "novel", "label": "Add to your library", "title": "The Lamp at the End of the Very Long Harbour Road", "detail": "Royal Road", "icon": "books.vertical"]]
+        }
+        if link.contains("imdb") {
+            return [["id": "watch", "label": "Already on Emby", "title": "The Film", "detail": "Film, 1999", "icon": "film", "done": true]]
+        }
+        guard (body["filename"] as? String ?? "").hasSuffix(".epub") else { return [] }
+        return [["id": "book", "label": "Add to your books", "title": "The Long Harbour", "icon": "book.closed"]]
     }
 
     private func more(_ method: String, _ path: String, _ parts: [String], _ body: Object) async throws -> (Data, Int) {

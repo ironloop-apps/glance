@@ -22,8 +22,11 @@ struct AIChoice: Decodable, Identifiable {
     /// The sign-ins the server can answer with, when it has several. `quota` is that of the one in use.
     var accounts: [AIAccount]? = nil
 
-    /// Shown one by one only when there is more than one.
-    var severalAccounts: [AIAccount] { (accounts?.count ?? 0) > 1 ? accounts ?? [] : [] }
+    /// Shown one by one when there are several, or when one has a switch.
+    var severalAccounts: [AIAccount] {
+        guard let accounts, accounts.count > 1 || accounts.contains(where: { $0.key != nil }) else { return [] }
+        return accounts
+    }
     var quotas: [AIQuota] { quota ?? [] }
     /// The limit closest to running out.
     var tightest: AIQuota? { quotas.max { $0.usedPercent < $1.usedPercent } }
@@ -36,18 +39,26 @@ struct AIChoice: Decodable, Identifiable {
 
 /// One sign-in at a provider. The server moves on to the next when one is used up.
 struct AIAccount: Decodable, Identifiable {
+    /// What the server calls it; nil on one that has no switches yet.
+    let key: String?
     let label: String
     let signedIn: Bool
     let inUse: Bool
+    /// The person's own switch.
+    let on: Bool?
     let quota: [AIQuota]?
     /// When a used up one is tried again.
     let backAt: Date?
 
-    var id: String { label }
+    var id: String { key ?? label }
     var quotas: [AIQuota] { quota ?? [] }
+    var isOn: Bool { on ?? true }
+
+    enum CodingKeys: String, CodingKey { case key = "id", label, signedIn, inUse, on, quota, backAt }
 
     func state(now: Date = Date()) -> String {
         if !signedIn { return "Not signed in" }
+        if !isOn { return "Switched off" }
         if inUse { return "Answering" }
         if let backAt, backAt > now { return "Tried again \(DateText.inline(backAt, now: now))" }
         return "Ready"

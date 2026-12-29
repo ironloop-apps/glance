@@ -444,6 +444,24 @@ final class EveryButtonTests: XCTestCase {
         snap("ai-switched")
     }
 
+    func testSwitchAnAccount() {
+        launch("healthy")
+        tab("AI")
+        let trial = kindSwitch("Gemini trial")
+        XCTAssertEqual(trial.value as? String, "0")
+        see("Switched off")
+        snap("ai-account-off")
+        flip(trial)
+        becomes(trial, "value == '1'", "on")
+        gone("Switched off")
+        snap("ai-account-on")
+        let pro = kindSwitch("Answering")
+        flip(pro)
+        see("Couldn't save the switch")
+        becomes(pro, "value == '1'", "back on: the server said no")
+        snap("ai-account-refused")
+    }
+
     /// Scrolls until it is there: a list makes only the rows near the screen.
     @discardableResult
     private func reach(_ element: XCUIElement, _ name: String, line: UInt = #line) -> XCUIElement {
@@ -579,6 +597,43 @@ final class EveryButtonTests: XCTestCase {
     }
 
     // MARK: App check-up
+
+    func testShare() {
+        launch("share-novel")
+        see("Add to your library")
+        snap("share-novel")
+        button("Add to your library", contains: true).tap()
+        gone("Best place")
+        title("2 problems")
+
+        launch("share-film")
+        XCTAssertFalse(see("Already on Emby").isEnabled, "nothing to send")
+        snap("share-film")
+        button("Memos").tap()
+        gone("Best place")
+
+        launch("share-book")
+        button("Add to your books", contains: true).tap()
+        see("The file may be damaged")
+        snap("share-book-failed")
+        button("Cancel").tap()
+        gone("Best place")
+
+        launch("share-page")
+        see("Memos")
+        gone("Finding the right place")
+        XCTAssertFalse(any("Best place").exists)
+        snap("share-page")
+
+        launch("share-novel dark", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        see("Add to your library")
+        snap("share-novel-largest")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch("share-novel")
+        see("Add to your library")
+        snap("share-novel-landscape")
+    }
 
     func testBookPool() {
         launch("healthy")

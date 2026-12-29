@@ -89,6 +89,13 @@ struct APIClient {
         try await get("/api/v1/capture/targets")
     }
 
+    /// The places that understand what is shared. A file's name is enough for that.
+    func captureLook(url: String, text: String, filename: String) async throws -> [CaptureSuggestion] {
+        let body = ["url": url, "text": String(text.prefix(4_000)), "filename": filename].filter { !$0.value.isEmpty }
+        let data = try await send(path: "/api/v1/capture/look", method: "POST", body: try JSONEncoder().encode(body), timeout: 12)
+        return try Self.decode(CaptureSuggestionList.self, from: data).suggestions
+    }
+
     func capture(
         to target: String,
         url: String = "",
@@ -108,7 +115,8 @@ struct APIClient {
         // base64 is full of slashes, and each would take two bytes
         encoder.outputFormatting = .withoutEscapingSlashes
         let data = try await send(path: "/api/v1/capture/\(encoded)", method: "POST",
-                                  body: try encoder.encode(body))
+                                  // a new novel is fetched from its site first
+                                  body: try encoder.encode(body), timeout: 95)
         return try Self.decode(CaptureResult.self, from: data)
     }
 
@@ -189,6 +197,13 @@ struct APIClient {
     func useAI(provider: String) async throws -> AIStatus {
         let body = try JSONEncoder().encode(["provider": provider])
         let data = try await send(path: "/api/v1/ai/provider", method: "POST", body: body, timeout: 125)
+        return try Self.decode(AIStatus.self, from: data)
+    }
+
+    func switchAccount(_ account: String, of provider: String, on: Bool) async throws -> AIStatus {
+        struct Change: Encodable { let provider, account: String; let on: Bool }
+        let body = try JSONEncoder().encode(Change(provider: provider, account: account, on: on))
+        let data = try await send(path: "/api/v1/ai/account", method: "POST", body: body, timeout: 45)
         return try Self.decode(AIStatus.self, from: data)
     }
 

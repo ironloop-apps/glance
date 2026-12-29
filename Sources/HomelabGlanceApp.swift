@@ -17,6 +17,39 @@ struct HomelabGlanceApp: App {
     var body: some Scene {
         WindowGroup {
             ConnectedRoot().preferredColorScheme(SampleMode.isEnabled && SampleMode.has("dark") ? .dark : nil)
+                .modifier(SampleShare())
         }
+    }
+}
+
+/// The share sheet over the app, for the tests: what was shared is one of the made-up things.
+private struct SampleShare: ViewModifier {
+    @State private var shared = SampleMode.isEnabled ? CapturePayload.sample : nil
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: Binding { shared != nil } set: { if !$0 { shared = nil } }) {
+            if let shared {
+                ShareView(load: { shared }, done: { self.shared = nil })
+                    .preferredColorScheme(SampleMode.has("dark") ? .dark : nil)
+            }
+        }
+    }
+}
+
+private extension CapturePayload {
+    static var sample: CapturePayload? {
+        var made = CapturePayload()
+        if SampleMode.has("share-novel") {
+            made.url = "https://www.royalroad.com/fiction/1/the-lamp-at-the-end-of-the-very-long-harbour-road"
+        } else if SampleMode.has("share-film") {
+            made.url = "https://www.imdb.com/title/tt0000012/"
+        } else if SampleMode.has("share-book") {
+            made.add(.file("The Long Harbour.epub", Data(count: 700_000)))
+        } else if SampleMode.has("share-page") {
+            made.url = "https://example.com/an-article"
+        } else {
+            return nil
+        }
+        return made
     }
 }

@@ -25,16 +25,35 @@ final class GlanceTests: XCTestCase {
     func testSeveralSignInsOfOneAI() async throws {
         let ai = try await AppSettings.shared.client.ai()
         let gemini = try XCTUnwrap(ai.choices.first { $0.id == "gemini" })
-        XCTAssertEqual(gemini.severalAccounts.map { $0.state() }, ["Answering", "Ready"])
-        XCTAssertEqual(gemini.severalAccounts.map(\.quotas.count), [4, 2])
-        XCTAssertTrue(ai.choices.filter { $0.id != "gemini" }.allSatisfy(\.severalAccounts.isEmpty), "one sign-in shows as before")
+        XCTAssertEqual(gemini.severalAccounts.map { $0.state() }, ["Answering", "Switched off", "Ready"])
+        XCTAssertEqual(gemini.severalAccounts.map(\.quotas.count), [2, 2, 2])
+        XCTAssertTrue(ai.choices.filter { $0.id == "local" }.allSatisfy(\.severalAccounts.isEmpty), "one without accounts shows as before")
+        XCTAssertEqual(ai.choices.first { $0.id == "claude" }?.severalAccounts.map(\.label), ["Your Claude plan"], "one account with a switch")
         let now = Date()
         func state(_ signedIn: Bool, _ backAt: Date?) -> String {
-            AIAccount(label: "A", signedIn: signedIn, inUse: false, quota: nil, backAt: backAt).state(now: now)
+            AIAccount(key: nil, label: "A", signedIn: signedIn, inUse: false, on: nil, quota: nil, backAt: backAt).state(now: now)
         }
         XCTAssertEqual(state(false, nil), "Not signed in")
         XCTAssertTrue(state(true, now.addingTimeInterval(600)).hasPrefix("Tried again "))
         XCTAssertEqual(state(true, now.addingTimeInterval(-5)), "Ready")
+    }
+
+    func testAnAccountSwitchMovesAtOnceAndBackWhenRefused() async throws {
+        let store = AIStore()
+        await store.load()
+        let gemini = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
+        let trial = try XCTUnwrap(gemini.severalAccounts.first { $0.id == "trial" })
+        store.turn(trial, of: gemini, on: true)
+        XCTAssertTrue(store.isOn(trial), "at once")
+        try await wait("answered") { store.turning.isEmpty }
+        let after = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
+        XCTAssertEqual(after.severalAccounts.first { $0.id == "trial" }?.isOn, true)
+        let pro = try XCTUnwrap(after.severalAccounts.first)
+        store.turn(pro, of: after, on: false)
+        XCTAssertFalse(store.isOn(pro))
+        try await wait("refused") { store.turning.isEmpty }
+        XCTAssertTrue(store.isOn(pro))
+        XCTAssertNotNil(store.accountRefusals["pro"])
     }
 
     func testSampleAnswersDecode() async throws {
@@ -784,6 +803,15 @@ final class GlanceTests: XCTestCase {
         XCTAssertEqual(store.status?.provider, "gemini")
         XCTAssertTrue(store.unconfirmed.isEmpty)
         XCTAssertTrue(store.refusals.isEmpty)
+    }
+
+    func testSuggestedPlaces() throws {
+        let list = try APIClient.decode(CaptureSuggestionList.self, from: Data(#"""
+        {"suggestions":[{"id":"novel","label":"Add to your library","title":"The Lamp","detail":"Royal Road","icon":"books.vertical"},
+        {"id":"watch","label":"Already on Emby","title":"The Film","icon":"film","done":true},{"id":"new","label":"Later kind"}]}
+        """#.utf8)).suggestions
+        XCTAssertEqual(list.map(\.about), ["The Lamp · Royal Road", "The Film", ""])
+        XCTAssertEqual(list.map(\.isDone), [false, true, false])
     }
 
     func testWhatCanBeShared() {
