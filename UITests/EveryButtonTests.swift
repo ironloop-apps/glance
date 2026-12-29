@@ -40,7 +40,11 @@ final class EveryButtonTests: XCTestCase {
     @discardableResult
     private func button(_ label: String, contains: Bool = false, line: UInt = #line) -> XCUIElement {
         let found = app.buttons.matching(NSPredicate(format: contains ? "label CONTAINS %@" : "label == %@", label)).firstMatch
-        XCTAssertTrue(found.waitForExistence(timeout: 10), "no button: \(label)", line: line)
+        // a list makes its rows as they come near
+        if !found.waitForExistence(timeout: 5) {
+            for _ in 0..<5 where !found.exists { app.swipeUp(velocity: .slow) }
+        }
+        XCTAssertTrue(found.waitForExistence(timeout: 5), "no button: \(label)", line: line)
         for _ in 0..<5 where !found.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(found.isHittable, "can't be pressed: \(label)", line: line)
         return found
@@ -628,7 +632,9 @@ final class EveryButtonTests: XCTestCase {
         snap("share-page")
 
         launch("share-novel dark", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        see("Add to your library")
+        see("Cancel")
+        snap("share-novel-largest-top")
+        reach(any("Add to your library", contains: true), "the best place")
         snap("share-novel-largest")
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -709,7 +715,7 @@ final class EveryButtonTests: XCTestCase {
         gone("new findings in your apps")
         tab("AI")
         if !any("1 to decide", contains: true).waitForExistence(timeout: 3) { back() }
-        see("Easy, 1 to decide")
+        reach(any("Easy, 1 to decide", contains: true), "the way into the check-up")
         snap("ai-checkup")
         launch("healthy,older")
         title("All good")

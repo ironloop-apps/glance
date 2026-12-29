@@ -292,14 +292,13 @@ private struct AccountRows: View {
             } else {
                 words.accessibilityElement(children: .combine)
             }
-            // One that is off keeps its limits in view: they say whether it is worth switching on.
+            // One that is off keeps its limits in view, in grey: they say whether it is worth switching on.
             Group {
-                ForEach(account.quotas) { QuotaMeter(quota: $0, tint: choice.color, account: account.label) }
+                ForEach(account.quotas) { QuotaMeter(quota: $0, tint: store.isOn(account) ? choice.color : .gray, account: account.label) }
                 if account.signedIn, account.quotas.isEmpty {
                     Text("Quota not reported.").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            .opacity(store.isOn(account) ? 1 : 0.55)
         }
     }
 
