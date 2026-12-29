@@ -312,6 +312,8 @@ private struct AccountRows: View {
                 Text(refusal).font(.subheadline).foregroundStyle(.orange)
             }
         }
+        // the largest text goes on another line instead of ending in dots
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -331,6 +333,7 @@ private struct QuotaMeter: View {
             Meter(label: quota.label, fraction: quota.fraction, value: used, tint: tint, warnAt: 0.85, criticalAt: 1)
             if let resets {
                 Text(resets).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .ignore)
