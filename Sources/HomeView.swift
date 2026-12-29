@@ -8,9 +8,14 @@ struct HomeView: View {
     let actions: ActionsStore
     let ai: AIStore
     let checkup: CheckupStore
+    let problems: ProblemStore
+    let ask: AskStore
+    let history: HistoryStore
     @Binding var showingSettings: Bool
     @Binding var settingsEdited: Bool
     let open: (HomePlace) -> Void
+    let replaceTop: (HomePlace) -> Void
+    let openAsk: () -> Void
     let openAI: () -> Void
     let openCheckup: () -> Void
     let settingsClosed: () -> Void
@@ -90,6 +95,7 @@ struct HomeView: View {
                     } else if let problem = status.problem {
                         offline(problem)
                     }
+                    askRow
                     // still pressable while checking; that is often why the app was opened
                     quickActions
                         .disabled(status.problem != nil)
@@ -132,7 +138,8 @@ struct HomeView: View {
         async let a: Void = actions.load()
         async let m = ai.load()
         async let c = checkup.load()
-        _ = await (s, a, m, c)
+        async let h = history.load()
+        _ = await (s, a, m, c, h)
     }
 
     private func offline(_ problem: String) -> some View {
@@ -173,7 +180,7 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(problems.prefix(limit).enumerated()), id: \.element.id) { index, finding in
                         if index > 0 { rowDivider }
-                        ProblemRow(finding: finding, services: services) { go(finding.target) }
+                        ProblemRow(finding: finding, services: services) { goFinding(finding) }
                     }
                     if problems.count > limit {
                         rowDivider
@@ -213,6 +220,29 @@ struct HomeView: View {
 
     private var rowDivider: some View { Divider().padding(.leading, 59).padding(.trailing, 16) }
 
+    @ViewBuilder
+    private var askRow: some View {
+        if connected, !ask.unsupported, !history.unsupported {
+            Card {
+                Button(action: openAsk) {
+                    InfoRow(icon: "sparkle.magnifyingglass", area: AreaColor.ai, title: "Ask your home", detail: "") {
+                        Chevron()
+                    }
+                }
+                .buttonStyle(PressableStyle())
+                .hoverEffect()
+            }
+        }
+    }
+
+    private func goFinding(_ finding: Finding) {
+        if let subject = finding.subject, !history.unsupported, !problems.unsupported {
+            open(.problem(subject, title: finding.title, level: finding.level, target: finding.target))
+            return
+        }
+        go(finding.target)
+    }
+
     private func go(_ target: Finding.Target) {
         switch target {
         case .service(let name): open(.service(name))
@@ -222,6 +252,17 @@ struct HomeView: View {
         case .renewals: open(.renewals)
         case .ai: openAI()
         case .checkup: openCheckup()
+        }
+    }
+
+    static func homePlace(for target: Finding.Target) -> HomePlace? {
+        switch target {
+        case .service(let name): .service(name)
+        case .services: .services
+        case .backups: .backups
+        case .server: .server
+        case .renewals: .renewals
+        case .ai, .checkup: nil
         }
     }
 
@@ -331,6 +372,38 @@ struct HomeView: View {
     @ViewBuilder
     private func destination(_ place: HomePlace) -> some View {
         switch place {
+        case .problem(let subject, let title, let level, let target):
+            ProblemView(
+                subject: subject,
+                initialTitle: title,
+                initialLevel: level,
+                fallbackTarget: target.flatMap(Self.homePlace(for:)) ?? subject.fallbackHomePlace,
+                store: problems,
+                openDetails: open,
+                replaceWithDetails: replaceTop
+            )
+        default:
+            HomeDestinationView(place: place, status: status, services: services, actions: actions, history: history)
+        }
+    }
+}
+
+/// Renders the existing detail screens so both Home and the Ask sheet share them.
+struct HomeDestinationView: View {
+    let place: HomePlace
+    let status: StatusStore
+    let services: ServicesStore
+    let actions: ActionsStore
+    let history: HistoryStore
+
+    private var age: String? {
+        guard !status.fresh, let problem = status.problem else { return nil }
+        guard let current = status.status else { return problem }
+        return "\(problem) This is how it was \(DateText.inline(current.generatedAt))."
+    }
+
+    var body: some View {
+        switch place {
         case .services:
             ServicesView(store: services, uptime: status.status?.uptime)
         case .service(let name):
@@ -340,9 +413,11 @@ struct HomeView: View {
             BackupsView(backup: status.status?.backup, now: status.fresh ? status.status?.generatedAt ?? Date() : Date(),
                         actions: actions, age: age)
         case .server:
-            ServerView(status: status.status, age: age)
+            ServerView(status: status.status, age: age, history: history)
         case .renewals:
             RenewalsView(renewals: status.status?.renewals, age: age)
+        case .problem:
+            EmptyView()
         }
     }
 }

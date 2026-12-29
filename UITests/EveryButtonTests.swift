@@ -94,6 +94,8 @@ final class EveryButtonTests: XCTestCase {
         gone("scraper is unhealthy")
         snap("home-one-problem")
         button("Weekly backup is incomplete", contains: true).tap()
+        see("The offsite B2 upload", contains: true)
+        button("Details", contains: true).tap()
         title("Backups")
     }
 
@@ -773,6 +775,64 @@ final class EveryButtonTests: XCTestCase {
         snap("checkup-finding-\(suffix)")
         reach(app.buttons["Not wanted"].firstMatch, "Not wanted")
         snap("checkup-finding-lower-\(suffix)")
+    }
+
+    private func snapAsk(_ base: String, _ suffix: String) {
+        snap(suffix.isEmpty ? base : "\(base)-\(suffix)")
+    }
+
+    private func problemAndAskTour(_ suffix: String = "") {
+        launch()
+        title("2 problems")
+        see("Ask your home")
+        snapAsk("ask-01-home", suffix)
+
+        button("scraper is unhealthy", contains: true).tap()
+        see("The health check timed out")
+        snapAsk("ask-02-problem", suffix)
+
+        button("Restart scraper").tap()
+        confirm("Restart")
+        sleep(1)
+        snapAsk("ask-03-fixing", suffix)
+        see("Working again", contains: true, 18)
+        snapAsk("ask-04-fixed", suffix)
+        back()
+
+        button("Weekly backup is incomplete", contains: true).tap()
+        see("The cause isn't clear")
+        snapAsk("ask-05-unclear", suffix)
+        back()
+
+        button("Ask your home", contains: true).tap()
+        see("Ask Your Home")
+        see("What broke this week?")
+        snapAsk("ask-06-ask-empty", suffix)
+
+        button("What broke this week?").tap()
+        see("From services and backups · Gemini", contains: true, 12)
+        snapAsk("ask-07-ask-answer", suffix)
+
+        let field = app.textFields["Ask question field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Show error")
+        button("Send").tap()
+        see("Try Again", contains: true, 12)
+        snapAsk("ask-08-ask-error", suffix)
+        button("Done").tap()
+
+        button("Server", contains: true).tap()
+        title("Server")
+        reach(any("This week"), "This week")
+        snapAsk("ask-09-week", suffix)
+    }
+
+    func testProblemAndAsk() {
+        problemAndAskTour()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        problemAndAskTour("landscape")
     }
 
     func testDark() {

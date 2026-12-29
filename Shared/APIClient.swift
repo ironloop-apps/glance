@@ -17,6 +17,7 @@ enum APIError: LocalizedError {
         case .unauthorized: "API key rejected"
         case .server(_, let words?): words
         case .server(413, nil): "Too large for the server to accept."
+        case .server(429, nil): "The server is busy. Try again in a moment."
         case .server(502, nil), .server(503, nil), .server(504, nil): "The server is not answering."
         case .server(let code, nil): "The server answered with an error (\(code))."
         case .transport(let message, _): message
@@ -241,6 +242,25 @@ struct APIClient {
         return try Self.decode(BookPool.self, from: data)
     }
 
+    func problem(kind: ProblemSubject.Kind, name: String) async throws -> ProblemDetail {
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "+&="))
+        let qKind = kind.rawValue.addingPercentEncoding(withAllowedCharacters: allowed) ?? kind.rawValue
+        let qName = name.addingPercentEncoding(withAllowedCharacters: allowed) ?? name
+        let data = try await sendHome(path: "/api/v1/house/problem?kind=\(qKind)&name=\(qName)", method: "GET")
+        return try Self.decode(ProblemDetail.self, from: data)
+    }
+
+    func homeHistory(days: Int = 7) async throws -> HomeHistory {
+        let data = try await sendHome(path: "/api/v1/house/history?days=\(days)", method: "GET")
+        return try Self.decode(HomeHistory.self, from: data)
+    }
+
+    func askHome(_ request: AskRequest) async throws -> AskResponse {
+        let body = try JSONEncoder().encode(request)
+        let data = try await sendHome(path: "/api/v1/house/ask", method: "POST", body: body, timeout: 100)
+        return try Self.decode(AskResponse.self, from: data)
+    }
+
     private func get<T: Decodable>(_ path: String) async throws -> T {
         let data = try await send(path: path, method: "GET")
         return try Self.decode(T.self, from: data)
@@ -259,6 +279,25 @@ struct APIClient {
         let (data, code) = try await perform(path: path, method: method, body: body, timeout: timeout)
         guard (200..<300).contains(code) else { throw Self.error(for: code, body: data) }
         return data
+    }
+
+    /// Older servers answer 404 to `/api/v1/house/...` without a JSON `"error"`.
+    private func sendHome(path: String, method: String, body: Data? = nil, timeout: TimeInterval = 30) async throws -> Data {
+        let (data, code) = try await perform(path: path, method: method, body: body, timeout: timeout)
+        if code == 404, !Self.hasJSONError(data) {
+            throw APIError.server(404, nil)
+        }
+        guard (200..<300).contains(code) else { throw Self.error(for: code, body: data) }
+        return data
+    }
+
+    static func hasJSONError(_ data: Data) -> Bool {
+        struct Reason: Decodable { let error: String? }
+        guard let reason = try? decoder.decode(Reason.self, from: data),
+              let error = reason.error?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return false
+        }
+        return !error.isEmpty
     }
 
     /// The server explains itself in a line of text, or in JSON; a proxy in front of

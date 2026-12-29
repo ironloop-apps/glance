@@ -7,9 +7,11 @@ let package = Package(
     targets: [
         .target(name: "Glance", path: ".",
                 exclude: ["Tests", "UITests", "ShareExtension", "docs", "scripts", "README.md", "project.yml"],
-                sources: ["Shared", "Sources/Findings.swift", "Sources/ActionsStore.swift", "Sources/AIStore.swift",
-                          "Sources/BackgroundStore.swift", "Sources/CheckupStore.swift", "Sources/BookPoolStore.swift",
-                          "Sources/Route.swift", "Sources/SampleData.swift", "Sources/SampleServer.swift"]),
+                sources: ["Shared", "Sources/Findings.swift", "Sources/ServicesStore.swift", "Sources/ActionsStore.swift",
+                          "Sources/AIStore.swift", "Sources/BackgroundStore.swift", "Sources/CheckupStore.swift",
+                          "Sources/BookPoolStore.swift", "Sources/ProblemStore.swift", "Sources/AskStore.swift",
+                          "Sources/HistoryStore.swift", "Sources/Route.swift", "Sources/SampleData.swift",
+                          "Sources/SampleServer.swift"]),
         .testTarget(name: "GlanceTests", dependencies: ["Glance"], path: "Tests"),
     ]
 )

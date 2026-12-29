@@ -188,6 +188,23 @@ enum SampleData {
     }
     """
 
+    static let historyJSON = """
+    {
+      "events": [
+        {"at":"2026-10-03T10:35:00Z","kind":"service","name":"scraper","from":"fine","to":"broken"},
+        {"at":"2026-10-02T21:14:00Z","kind":"service","name":"Emby","from":"broken","to":"fine"},
+        {"at":"2026-10-02T21:08:00Z","kind":"service","name":"Emby","from":"fine","to":"broken"},
+        {"at":"2026-10-01T03:20:00Z","kind":"backup","name":"weekly","from":"ok","to":"partial"},
+        {"at":"2026-09-30T14:42:00Z","kind":"monitor","name":"dns","from":"down","to":"up"},
+        {"at":"2026-09-30T14:38:00Z","kind":"monitor","name":"dns","from":"up","to":"down"},
+        {"at":"2026-09-29T09:15:00Z","kind":"disk","name":"storage","from":"warning","to":"fine"},
+        {"at":"2026-09-29T08:50:00Z","kind":"disk","name":"storage","from":"fine","to":"warning"},
+        {"at":"2026-09-28T16:10:00Z","kind":"service","name":"notify","from":"broken","to":"fine"},
+        {"at":"2026-09-28T16:04:00Z","kind":"service","name":"notify","from":"fine","to":"broken"}
+      ]
+    }
+    """
+
     static let servicesJSON = """
     {
       "services": [

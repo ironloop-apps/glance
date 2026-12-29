@@ -23,6 +23,7 @@ actor SampleServer {
     private var picksDone: Date?
     private var filterPaused = false
     private var signing: [String: Date] = [:]
+    private var scraperStartingUntil: Date?
 
     init() {
         jobs = SampleData.object(SampleData.jobsJSON)["jobs"] as? [Object] ?? []
@@ -53,6 +54,9 @@ actor SampleServer {
             try await pause(2)
             if parts[3] == "library" { return text(502, "docker: no answer within 10s") }
             broken.remove(parts[3])
+            if parts[3] == "scraper" {
+                scraperStartingUntil = Date().addingTimeInterval(4.5)
+            }
             return (Data(), 204)
         case ("GET", "/api/v1/actions"): return json(["actions": actions()])
         case ("POST", _) where path.hasPrefix("/api/v1/actions/"): return try await run(parts[3])
@@ -109,6 +113,7 @@ actor SampleServer {
                 ? json(["target": "book", "ok": false, "detail": "Couldn't add the book. The file may be damaged."], code: 502)
                 : json(["target": parts[3], "ok": true])
         case (_, _) where path.hasPrefix("/api/v1/checkup"): return try await checkup(request.httpMethod ?? "GET", parts, body)
+        case (_, _) where path.hasPrefix("/api/v1/house/"): return try await homeFeature(request.httpMethod ?? "GET", request: request, path: path, body: body)
         default:
             return try await more(request.httpMethod ?? "GET", path, parts, body)
         }
@@ -161,6 +166,167 @@ actor SampleServer {
             let running = signing[parts[2]].map { Date() < $0 } ?? false
             return json(["id": parts[2], "app": parts[2], "state": running ? "running" : "done", "changed": !running])
         default: return text(404, "not here")
+        }
+    }
+
+    private func homeFeature(_ method: String, request: URLRequest, path: String, body: Object) async throws -> (Data, Int) {
+        if SampleMode.has("older") { return text(404, "404 page not found") }
+        switch (method, path) {
+        case ("GET", "/api/v1/house/history"):
+            if SampleMode.has("empty") { return json(["events": [Object]()]) }
+            return json(SampleData.object(SampleData.historyJSON))
+        case ("GET", "/api/v1/house/problem"):
+            let items = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+            let kind = items.first(where: { $0.name == "kind" })?.value ?? ""
+            let name = items.first(where: { $0.name == "name" })?.value ?? ""
+            return problemAnswer(kind: kind, name: name)
+        case ("POST", "/api/v1/house/ask"):
+            try await pause(0.9)
+            let q = (body["question"] as? String ?? "").lowercased()
+            if q.contains("busy") {
+                return json(["error": "Another question is already being answered."], code: 429)
+            }
+            if q.contains("error") || q.contains("fail") {
+                return json(["error": "The assistant could not answer right now."], code: 502)
+            }
+            let now = Date.iso8601Plain.string(from: Date())
+            if q.contains("backup") {
+                return json([
+                    "answer": "Yes. The daily backup finished to both NAS and offsite. The weekly backup missed B2 earlier this week.",
+                    "about": [["kind": "backup", "name": "weekly", "title": "Weekly backup is incomplete"]],
+                    "checked": ["Backups"],
+                    "at": now,
+                    "by": "Gemini",
+                ])
+            }
+            return json([
+                "answer": "scraper timed out on its health probe on port 8080, and the weekly backup missed B2 earlier this week. Everything else is healthy.",
+                "about": [
+                    ["kind": "service", "name": "scraper", "title": "scraper"],
+                    ["kind": "backup", "name": "weekly", "title": "Weekly backup is incomplete"],
+                ],
+                "checked": ["Services", "Backups"],
+                "at": now,
+                "by": "Gemini",
+            ])
+        default:
+            return text(404, "not here")
+        }
+    }
+
+    private func problemAnswer(kind: String, name: String) -> (Data, Int) {
+        let twoHoursAgo = Date.iso8601Plain.string(from: Date().addingTimeInterval(-7200))
+        let yesterday = Date.iso8601Plain.string(from: Date().addingTimeInterval(-86_400))
+        switch (kind, name) {
+        case ("service", "scraper"):
+            if broken.contains("scraper") {
+                return json([
+                    "kind": "service",
+                    "name": "scraper",
+                    "state": "broken",
+                    "title": "scraper is unhealthy",
+                    "cause": "The health check timed out after the worker stopped answering on port 8080.",
+                    "confidence": "sure",
+                    "since": twoHoursAgo,
+                    "times_this_week": 3,
+                    "checked": [
+                        ["label": "Container", "value": "Running for 3 hours"],
+                        ["label": "Health probe", "value": "Timed out after 5s"],
+                        ["label": "Memory", "value": "212 MB of 16.6 GB"],
+                    ],
+                    "log": [
+                        "12:38:01 WARN worker queue stalled (depth 42)",
+                        "12:38:31 ERROR health probe timeout after 5000ms",
+                        "12:39:01 ERROR health probe timeout after 5000ms",
+                    ],
+                    "fixes": [
+                        ["service": "scraper", "label": "Restart scraper", "detail": "Stops scraper briefly and starts a fresh container.", "recommended": true, "confirm": true],
+                        ["action": "index-refresh", "label": "Refresh index", "detail": "Rebuilds the search index if the queue is stuck.", "recommended": false, "confirm": false],
+                    ],
+                    "advice": "If it keeps stalling this week, check whether a large feed was added.",
+                ])
+            }
+            if let until = scraperStartingUntil, Date() < until {
+                return json([
+                    "kind": "service",
+                    "name": "scraper",
+                    "state": "warning",
+                    "title": "scraper is starting",
+                    "cause": "The container restarted and is still starting up.",
+                    "confidence": "sure",
+                    "since": twoHoursAgo,
+                    "times_this_week": 3,
+                    "checked": [["label": "Container", "value": "Starting"]],
+                    "log": [],
+                    "fixes": [],
+                ])
+            }
+            return json([
+                "kind": "service",
+                "name": "scraper",
+                "state": "fine",
+                "title": "scraper is healthy",
+                "cause": "scraper is running and passing its health check.",
+                "confidence": "sure",
+                "since": twoHoursAgo,
+                "times_this_week": 3,
+                "checked": [
+                    ["label": "Container", "value": "Running"],
+                    ["label": "Health probe", "value": "Passing"],
+                ],
+                "log": [],
+                "fixes": [],
+            ])
+        case ("backup", "weekly"):
+            if SampleMode.has("healthy") {
+                return json([
+                    "kind": "backup",
+                    "name": "weekly",
+                    "state": "fine",
+                    "title": "Weekly backup is fine",
+                    "cause": "Both destinations finished cleanly.",
+                    "confidence": "sure",
+                    "checked": [["label": "NAS copy", "value": "Succeeded"], ["label": "B2 copy", "value": "Succeeded"]],
+                    "log": [],
+                    "fixes": [],
+                ])
+            }
+            return json([
+                "kind": "backup",
+                "name": "weekly",
+                "state": "broken",
+                "title": "Weekly backup is incomplete",
+                "cause": "The offsite B2 upload stopped partway through without reporting a specific error.",
+                "confidence": "unknown",
+                "since": yesterday,
+                "times_this_week": 2,
+                "checked": [
+                    ["label": "NAS copy", "value": "Succeeded"],
+                    ["label": "B2 copy", "value": "Failed"],
+                    ["label": "Snapshot", "value": "7f21ac90"],
+                ],
+                "log": [
+                    "03:18:10 nas: snapshot 7f21ac90 saved",
+                    "03:19:42 b2: upload interrupted before closing",
+                ],
+                "fixes": [
+                    ["action": "backup-weekly-retry", "label": "Retry weekly backup", "detail": "Runs the weekly backup job again.", "recommended": true, "confirm": true],
+                ],
+                "advice": "Wait a few minutes and retry the job once offsite storage is reachable.",
+            ])
+        default:
+            if name == "missing" { return json(["error": "No such problem."], code: 404) }
+            return json([
+                "kind": kind,
+                "name": name,
+                "state": "fine",
+                "title": "\(name) is fine",
+                "cause": "No trouble found.",
+                "confidence": "sure",
+                "checked": [["label": "Status", "value": "Normal"]],
+                "log": [],
+                "fixes": [],
+            ])
         }
     }
 

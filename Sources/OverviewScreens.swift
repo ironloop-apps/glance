@@ -123,6 +123,9 @@ fileprivate struct BackupSymbol: View {
 struct ServerView: View {
     let status: Status?
     let age: String?
+    let history: HistoryStore
+
+    @State private var showAllEvents = false
 
     var body: some View {
         List {
@@ -162,11 +165,30 @@ struct ServerView: View {
                     if host.status == "up" { Text(facts(host)) }
                 }
             }
+            if !history.unsupported, !history.events.isEmpty {
+                let shown = showAllEvents ? history.events : Array(history.events.prefix(8))
+                Section("This week") {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, event in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(event.sentence)
+                            if let at = event.at {
+                                Text(DateText.moment(at))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if !showAllEvents, history.events.count > 8 {
+                        Button("Show all") { showAllEvents = true }
+                    }
+                }
+            }
         }
         .readableList()
         .overlay { if status == nil { Missing(why: age) } }
         .navigationTitle("Server")
         .navigationSubtitle(status.map { "Up \(DateText.duration($0.system.uptimeS))" } ?? "")
+        .task { if !history.loaded { await history.load() } }
     }
 
     private func meter(_ label: String, _ percent: Double, _ tint: Color) -> some View {

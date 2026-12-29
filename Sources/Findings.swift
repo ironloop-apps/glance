@@ -3,7 +3,7 @@ import Foundation
 /// One thing on Home that is not plain fine. Kept free of SwiftUI so the rules
 /// can be checked without a simulator.
 struct Finding: Identifiable {
-    enum Level: Int, Comparable {
+    enum Level: Int, Comparable, Hashable {
         case broken, warning
         /// Worth knowing, but nothing is wrong; not counted as a problem.
         case note
@@ -24,6 +24,8 @@ struct Finding: Identifiable {
     let target: Target
     /// Set when restarting this service is the obvious fix.
     var restart: String?
+    /// Set when the problem screen can ask the server about this item.
+    var subject: ProblemSubject?
 }
 
 enum Findings {
@@ -62,16 +64,19 @@ enum Findings {
             found.append(service.isRunning
                 ? Finding(id: "service-\(service.name)", level: .broken, title: "\(service.name) is unhealthy",
                           detail: "Running, but failing its check." + suffix,
-                          target: .service(service.name), restart: service.name)
+                          target: .service(service.name), restart: service.name,
+                          subject: ProblemSubject(kind: .service, name: service.name))
                 : Finding(id: "service-\(service.name)", level: .broken, title: "\(service.name) is not running",
                           detail: (service.status ?? service.state.capitalized) + "." + suffix,
-                          target: .service(service.name), restart: service.name))
+                          target: .service(service.name), restart: service.name,
+                          subject: ProblemSubject(kind: .service, name: service.name)))
         }
         for monitor in down {
             let pending = monitor.state == "pending"
             found.append(Finding(id: "monitor-\(monitor.name)", level: pending ? .warning : .broken,
                                  title: "\(monitor.name) is \(pending ? "not answering yet" : "down")",
-                                 detail: "Reported by its monitor.", target: .services))
+                                 detail: "Reported by its monitor.", target: .services,
+                                 subject: ProblemSubject(kind: .monitor, name: monitor.name)))
         }
         if let error = status.services.error {
             found.append(Finding(id: "services-error", level: .warning, title: "Can't check services", detail: error, target: .services))
@@ -89,18 +94,19 @@ enum Findings {
             let when = DateText.moment(run.startedAt, now: now)
             let missed = run.failedDestinationNames
             let id = "backup-\(run.job)"
+            let subject = ProblemSubject(kind: .backup, name: run.job)
             switch run.result {
             case .failed:
-                found.append(Finding(id: id, level: .broken, title: "\(name) backup failed", detail: "\(when).", target: .backups))
+                found.append(Finding(id: id, level: .broken, title: "\(name) backup failed", detail: "\(when).", target: .backups, subject: subject))
             case .partial:
                 // Only the B2 copy counts. Proton is a spare that fails now and then; the Backups page still shows it.
                 let b2Missed = run.failedDestinations.contains { $0.lowercased() == "b2" }
                 let onlySpare = !run.failedDestinations.isEmpty && !b2Missed
                 if onlySpare { break }
                 let detail = missed.isEmpty ? "Finished with errors. \(when)." : "Did not reach \(missed). \(when)."
-                found.append(Finding(id: id, level: b2Missed ? .broken : .warning, title: "\(name) backup is incomplete", detail: detail, target: .backups))
+                found.append(Finding(id: id, level: b2Missed ? .broken : .warning, title: "\(name) backup is incomplete", detail: detail, target: .backups, subject: subject))
             case .ok where backup.isStale(run, now: now):
-                found.append(Finding(id: id, level: .warning, title: "\(name) backup is overdue", detail: "Last ran \(DateText.inline(run.startedAt, now: now)).", target: .backups))
+                found.append(Finding(id: id, level: .warning, title: "\(name) backup is overdue", detail: "Last ran \(DateText.inline(run.startedAt, now: now)).", target: .backups, subject: subject))
             case .ok, .running, .unknown:
                 break
             }
@@ -119,19 +125,22 @@ enum Findings {
             full.insert(percent)
             found.append(Finding(id: "disk-\(disk.mount)", level: disk.usedFraction > diskCritical ? .broken : .warning,
                                  title: "\(disk.mount.capitalized) disk is \(percent)% full",
-                                 detail: "\(ByteText.file(disk.free)) free.", target: .server))
+                                 detail: "\(ByteText.file(disk.free)) free.", target: .server,
+                                 subject: ProblemSubject(kind: .disk, name: disk.mount)))
         }
         for host in status.hosts ?? [] {
             if host.status != "up" {
                 found.append(Finding(id: "host-\(host.name)", level: .broken, title: "\(host.name) is \(host.status)",
-                                     detail: "The machine does not report.", target: .server))
+                                     detail: "The machine does not report.", target: .server,
+                                     subject: ProblemSubject(kind: .host, name: host.name)))
                 continue
             }
             // the same disk is usually listed under the server as well
             let percent = Int(host.diskPercent.rounded())
             if host.diskPercent > diskWarning * 100, !full.contains(percent) {
                 found.append(Finding(id: "host-disk-\(host.name)", level: host.diskPercent > diskCritical * 100 ? .broken : .warning,
-                                     title: "\(host.name) disk is \(percent)% full", detail: "", target: .server))
+                                     title: "\(host.name) disk is \(percent)% full", detail: "", target: .server,
+                                     subject: ProblemSubject(kind: .host, name: host.name)))
             }
         }
         if status.hostsError != nil {

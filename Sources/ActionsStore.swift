@@ -67,6 +67,8 @@ final class ActionsStore {
     private var latestRecentSequence = 0
     /// Failures nobody has opened or closed yet, oldest first.
     private var unseen: [Notice] = []
+    /// Running tasks by action ID, so callers such as ProblemStore can await completion.
+    private var tasks: [String: Task<Void, Never>] = [:]
     /// The output sheet, on whatever tab is open.
     var shown: ShownRun? {
         didSet { if let shown { settleNotice(shown.id) } }
@@ -339,7 +341,8 @@ final class ActionsStore {
         settle(action.id)
         if showOutput { show(action.id) }
         let knownIDs = knownJobIDs
-        Task {
+        let task = Task { @MainActor in
+            defer { tasks.removeValue(forKey: action.id) }
             do {
                 let job = try await server.client.run(action: action.id)
                 knownJobIDs.insert(job.id)
@@ -387,6 +390,19 @@ final class ActionsStore {
                     failStart(action.id, with: error.localizedDescription)
                 }
             }
+        }
+        tasks[action.id] = task
+    }
+
+    /// Starts the action if needed and waits until its tracked run completes.
+    @MainActor
+    func runAndWait(_ action: HomelabAction) async {
+        if !isRunning(action.id) {
+            run(action, showOutput: false)
+        }
+        await tasks[action.id]?.value
+        while isRunning(action.id), !Task.isCancelled {
+            try? await Task.sleep(for: followInterval)
         }
     }
 

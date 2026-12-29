@@ -24,9 +24,12 @@ struct ConnectedRoot: View {
 struct RootView: View {
     let settingsClosed: () -> Void
 
-    @State private var status = StatusStore()
-    @State private var services = ServicesStore()
-    @State private var actions = ActionsStore()
+    @State private var status: StatusStore
+    @State private var services: ServicesStore
+    @State private var actions: ActionsStore
+    @State private var problems: ProblemStore
+    @State private var ask = AskStore()
+    @State private var history = HistoryStore()
     @State private var ai = AIStore()
     @State private var background = BackgroundStore()
     @State private var checkup = CheckupStore()
@@ -39,6 +42,7 @@ struct RootView: View {
     @State private var actionsPath: [ActionPlace] = []
     @State private var aiPath: [AIPlace] = []
     @State private var showingSettings = false
+    @State private var showingAsk = false
 
     /// Set by a link: the action it asks about, once the list has loaded.
     @State private var linked: HomelabAction?
@@ -50,6 +54,25 @@ struct RootView: View {
 
     @Environment(\.scenePhase) private var scenePhase
 
+    init(settingsClosed: @escaping () -> Void) {
+        self.settingsClosed = settingsClosed
+        let status = StatusStore()
+        let services = ServicesStore()
+        let actions = ActionsStore()
+        _status = State(initialValue: status)
+        _services = State(initialValue: services)
+        _actions = State(initialValue: actions)
+        _problems = State(initialValue: ProblemStore(services: services, actions: actions) {
+            await status.load()
+            await services.load()
+        })
+    }
+
+    private var homeFindings: [Finding] {
+        guard let current = status.status else { return [] }
+        return Findings.all(in: current, ai: ai.status, checkup: checkup.unseen)
+    }
+
     // In three parts: as one chain the compiler gives up on it.
     var body: some View { withAlerts }
 
@@ -58,8 +81,13 @@ struct RootView: View {
             Tab("Home", systemImage: "house", value: AppTab.home) {
                 NavigationStack(path: $homePath) {
                     HomeView(status: status, services: services, actions: actions, ai: ai, checkup: checkup,
+                             problems: problems, ask: ask, history: history,
                              showingSettings: $showingSettings, settingsEdited: $settingsEdited,
                              open: { if homePath.last != $0 { homePath.append($0) } },
+                             replaceTop: { place in
+                                 if !homePath.isEmpty { homePath[homePath.count - 1] = place }
+                             },
+                             openAsk: { showingAsk = true },
                              openAI: { tab = .ai; aiPath = [] },
                              openCheckup: { tab = .ai; aiPath = [.checkup] },
                              settingsClosed: closeSettings)
@@ -87,15 +115,22 @@ struct RootView: View {
         .autoRefresh(every: .seconds(300)) {
             await ai.load()
             await checkup.load()
+            await history.load()
         }
         .onOpenURL { url in
             guard let route = Route(url: url) else { return }
             Task { await follow(route) }
         }
         .sheet(item: $actions.shown) { RunSheet(run: $0, store: actions) }
+        .sheet(isPresented: $showingAsk) {
+            AskSheet(store: ask, problems: problems, findings: homeFindings) { place in
+                HomeDestinationView(place: place, status: status, services: services, actions: actions, history: history)
+            }
+        }
         // the list of actions waits a minute between tries; the server just came back
         .onChange(of: status.fresh) { _, fresh in
             if fresh, !actions.loaded { Task { await actions.load() } }
+            if fresh, !history.loaded { Task { await history.load() } }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { pendingLink = nil }
@@ -217,7 +252,7 @@ struct RootView: View {
     }
 
     private var covered: Bool {
-        showingSettings || actions.shown != nil || watch.detail != nil
+        showingSettings || showingAsk || actions.shown != nil || watch.detail != nil
             || linked != nil || unknownLink != nil || unavailableLink != nil || showingRestartError
     }
 
@@ -231,6 +266,7 @@ struct RootView: View {
         if showingSettings, settingsEdited { return }
         let covered = self.covered
         showingSettings = false
+        showingAsk = false
         actions.shown = nil
         watch.closeDetail()
         linked = nil
@@ -248,6 +284,22 @@ struct RootView: View {
         case .checkup: tab = .ai; aiPath = [.checkup]
         case .actions: tab = .actions; actionsPath = []
         case .apps: tab = .actions; actionsPath = [.installs]
+        case .ask:
+            tab = .home
+            homePath = []
+            showingAsk = true
+        case .problem(let subject):
+            tab = .home
+            let match = homeFindings.first { $0.subject == subject }
+            if history.unsupported || problems.unsupported {
+                if let place = match.flatMap({ HomeView.homePlace(for: $0.target) }) ?? subject.fallbackHomePlace {
+                    homePath = [place]
+                } else {
+                    homePath = []
+                }
+            } else {
+                homePath = [.problem(subject, title: match?.title ?? subject.name, level: match?.level, target: match?.target)]
+            }
         case .action(let id):
             tab = .actions
             actionsPath = []
