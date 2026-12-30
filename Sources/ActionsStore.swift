@@ -325,6 +325,10 @@ final class ActionsStore {
             finished = job
             announce(job, followed: true)
         }
+        // a later tap can have taken the note away that it was lost; what became of that tap stays open
+        for job in recent where !job.isRunning && !isRunning(job.action) {
+            if let shown = results[job.action], shown.id == job.id, shown.isRunning { results[job.action] = job }
+        }
         for job in recent.filter({ !$0.isRunning && !isRunning($0.action) && ($0.endedAt ?? .distantPast) > seenUntil })
             .sorted(by: { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) }) {
             // the end of an older run must not replace "may have started"
