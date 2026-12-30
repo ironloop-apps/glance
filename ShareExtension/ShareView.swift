@@ -200,21 +200,26 @@ private struct SuggestionRow: View {
     let sent: Bool
     let action: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
+        // in the largest sizes the symbol stands above the words, and nothing is cut
+        let large = textSize.isAccessibilitySize
+        let row = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 14))
         Button(action: action) {
-            HStack(spacing: 14) {
+            row {
                 Image(systemName: place.icon ?? "house")
                     .font(.title2)
                     .foregroundStyle(place.isDone ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
-                    .frame(width: 34)
+                    .frame(width: large ? nil : 34)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(place.label).font(.headline).foregroundStyle(place.isDone ? .secondary : .primary)
                     if !place.about.isEmpty {
-                        Text(place.about).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        Text(place.about).font(.subheadline).foregroundStyle(.secondary).lineLimit(large ? nil : 2)
                     }
                 }
-                Spacer(minLength: 0)
+                if !large { Spacer(minLength: 0) }
                 if sending {
                     ProgressView()
                 } else if sent || place.isDone {
@@ -223,6 +228,7 @@ private struct SuggestionRow: View {
                 }
             }
             .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
