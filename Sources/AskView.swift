@@ -14,6 +14,7 @@ struct AskSheet<DetailsContent: View>: View {
     @Environment(\.dismiss) private var dismiss
     @State private var path: [AskPlace] = []
     @State private var draft = ""
+    @Environment(\.verticalSizeClass) private var height
     @FocusState private var focused: Bool
     @State private var didFocusOnOpen = false
 
@@ -66,7 +67,8 @@ struct AskSheet<DetailsContent: View>: View {
         .onAppear {
             guard !didFocusOnOpen, !store.unsupported else { return }
             didFocusOnOpen = true
-            focused = true
+            // An iPhone on its side has no room for the keyboard and the suggestions both.
+            focused = height != .compact
         }
         .onChange(of: store.lastAnnouncement?.id) { _, _ in
             if let text = store.lastAnnouncement?.text {
