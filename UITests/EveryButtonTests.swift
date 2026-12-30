@@ -323,6 +323,31 @@ final class EveryButtonTests: XCTestCase {
         see("Failed")
     }
 
+    /// The page behind an open menu is refreshed every 2 seconds. Rebuilt with it, the menu's words
+    /// fade out and in, and a tap in that moment is lost.
+    private func staysStill(_ item: XCUIElement, line: UInt = #line) {
+        let frame = item.frame
+        var darkest: [Int] = []
+        let end = Date().addingTimeInterval(8)
+        while Date() < end {
+            let screen = XCUIScreen.main.screenshot().image
+            guard let whole = screen.cgImage else { continue }
+            let scale = CGFloat(whole.width) / app.frame.width
+            guard let part = whole.cropping(to: CGRect(x: frame.minX * scale, y: frame.minY * scale,
+                                                       width: frame.width * scale, height: frame.height * scale)) else { continue }
+            var pixels = [UInt8](repeating: 255, count: part.width * part.height)
+            let drawn = pixels.withUnsafeMutableBytes { bytes in
+                CGContext(data: bytes.baseAddress, width: part.width, height: part.height, bitsPerComponent: 8, bytesPerRow: part.width,
+                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+                    .map { $0.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height)) } != nil
+            }
+            if drawn { darkest.append(Int(pixels.min() ?? 255)) }
+        }
+        print("MENU darkest of \(darkest.count) pictures: \(darkest)")
+        XCTAssertGreaterThan(darkest.count, 15, line: line)
+        XCTAssertLessThan((darkest.max() ?? 255) - (darkest.min() ?? 0), 25, "the open menu was rebuilt", line: line)
+    }
+
     func testPutOnHome() {
         launch("healthy")
         tab("Actions")
@@ -338,7 +363,10 @@ final class EveryButtonTests: XCTestCase {
         // the iPad keeps the other tab's row around, with a swipe button of the same name
         let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove from Home"))
         XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertNotNil(remove.allElementsBoundByIndex.last(where: \.isHittable)?.tap())
+        let open = remove.allElementsBoundByIndex.last(where: \.isHittable)
+        XCTAssertNotNil(open)
+        if let open { staysStill(open) }
+        XCTAssertNotNil(open?.tap())
         XCTAssertTrue(any("Restart player").waitForNonExistence(timeout: 5))
     }
 

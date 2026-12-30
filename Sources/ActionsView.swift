@@ -111,7 +111,7 @@ struct ActionsView: View {
         if hits.isEmpty {
             ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
         } else {
-            Section { ForEach(hits) { ActionRow(action: $0, store: store) } }
+            Section { ForEach(hits) { ActionRow(action: $0, store: store).equatable() } }
         }
     }
 }
@@ -127,7 +127,7 @@ struct ActionGroupView: View {
             if let stale = store.stale { StaleNote(stale) }
             if let actions = group?.actions, !actions.isEmpty {
                 Section {
-                    ForEach(actions) { ActionRow(action: $0, store: store) }
+                    ForEach(actions) { ActionRow(action: $0, store: store).equatable() }
                 } footer: {
                     Text("Swipe an action right, or touch and hold it, to put it on Home.")
                 }
@@ -151,9 +151,21 @@ struct ActionGroupView: View {
 
 /// A row that runs something ends in a play symbol; one that opens something has
 /// the usual chevron.
-struct ActionRow: View {
+struct ActionRow: View, Equatable {
     let action: HomelabAction
     let store: ActionsStore
+    /// Which store: another server has another one.
+    private let source: ObjectIdentifier
+
+    init(action: HomelabAction, store: ActionsStore) {
+        self.action = action
+        self.store = store
+        source = ObjectIdentifier(store)
+    }
+
+    /// A refresh of the page around it must leave it alone: worked out again, it rebuilds its open
+    /// menu, and a tap in that moment is lost.
+    nonisolated static func == (a: ActionRow, b: ActionRow) -> Bool { a.action == b.action && a.source == b.source }
 
     var body: some View {
         RunButton(action: action, store: store, showOutput: action.kind == "command") {
@@ -161,7 +173,8 @@ struct ActionRow: View {
                 AreaIcon(symbol: action.symbol, color: action.color)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(action.label).foregroundStyle(.primary)
-                    detail
+                    // "14 minutes ago" goes on by itself
+                    TimelineView(.everyMinute) { _ in detail }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if store.isPinned(action.id) {

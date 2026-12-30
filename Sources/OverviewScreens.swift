@@ -18,7 +18,7 @@ struct BackupsView: View {
                 }
                 Section {
                     if backup.latestRuns.isEmpty { Text("No runs recorded").foregroundStyle(.secondary) }
-                    ForEach(backup.latestRuns) { BackupRow(run: $0, stale: backup.isStale($0, now: now)) }
+                    ForEach(backup.latestRuns) { BackupRow(run: $0, stale: backup.isStale($0, now: now)).equatable() }
                     if let next = backup.nextRun {
                         LabeledContent("Next run", value: DateText.moment(next))
                     }
@@ -27,12 +27,12 @@ struct BackupsView: View {
                 }
                 if !actions.backupActions.isEmpty {
                     Section("Run") {
-                        ForEach(actions.backupActions) { ActionRow(action: $0, store: actions) }
+                        ForEach(actions.backupActions) { ActionRow(action: $0, store: actions).equatable() }
                     }
                 }
                 if !backup.history.isEmpty {
                     Section("History") {
-                        ForEach(backup.history.reversed()) { BackupRow(run: $0, stale: false) }
+                        ForEach(backup.history.reversed()) { BackupRow(run: $0, stale: false).equatable() }
                     }
                 }
             }
@@ -56,13 +56,24 @@ private struct Missing: View {
     }
 }
 
-struct BackupRow: View {
+struct BackupRow: View, Equatable {
     let run: BackupRun
     let stale: Bool
+    private let when: String
 
     @ScaledMetric(relativeTo: .body) private var symbolWidth: CGFloat = 22
     @State private var copied = 0
     @State private var showCopied = false
+
+    init(run: BackupRun, stale: Bool) {
+        self.run = run
+        self.stale = stale
+        when = DateText.moment(run.startedAt)
+    }
+
+    /// A refresh of the page around it must leave it alone: worked out again, it rebuilds its open
+    /// menu, and a tap in that moment is lost.
+    nonisolated static func == (a: BackupRow, b: BackupRow) -> Bool { a.run == b.run && a.stale == b.stale && a.when == b.when }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -101,8 +112,7 @@ struct BackupRow: View {
     }
 
     private var detail: String {
-        let when = DateText.moment(run.startedAt)
-        return run.result == .running ? "\(when), running" : "\(when), took \(DateText.duration(run.durationS))"
+        run.result == .running ? "\(when), running" : "\(when), took \(DateText.duration(run.durationS))"
     }
 }
 

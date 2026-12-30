@@ -274,7 +274,7 @@ struct HomeView: View {
         if !pinned.isEmpty {
             SectionTitle("Quick actions")
             LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(pinned) { ActionTile(action: $0, store: actions) }
+                ForEach(pinned) { ActionTile(action: $0, store: actions).equatable() }
             }
         } else if actions.loaded {
             SectionTitle("Quick actions")
@@ -455,9 +455,21 @@ private struct ProblemRow: View {
     }
 }
 
-private struct ActionTile: View {
+private struct ActionTile: View, Equatable {
     let action: HomelabAction
     let store: ActionsStore
+    /// Which store: another server has another one.
+    private let source: ObjectIdentifier
+
+    init(action: HomelabAction, store: ActionsStore) {
+        self.action = action
+        self.store = store
+        source = ObjectIdentifier(store)
+    }
+
+    /// A refresh of the page around it must leave it alone: worked out again, it rebuilds its open
+    /// menu, and a tap in that moment is lost.
+    nonisolated static func == (a: ActionTile, b: ActionTile) -> Bool { a.action == b.action && a.source == b.source }
 
     var body: some View {
         // A lookup is run for its output, so that opens by itself. Longer or riskier

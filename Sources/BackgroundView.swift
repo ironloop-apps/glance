@@ -181,11 +181,55 @@ private struct KindRow: View {
     let kind: BackgroundWork.Kind
     let store: BackgroundStore
 
-    private var isFirst: Bool { store.first == kind.id }
-    private var canGoFirst: Bool { kind.canLead == true && !kind.isFinished && store.isOn(kind) }
+    var body: some View {
+        WithOrder(id: kind.id,
+                  isFirst: store.first == kind.id,
+                  canGoFirst: kind.canLead == true && !kind.isFinished && store.isOn(kind),
+                  source: ObjectIdentifier(store),
+                  kind: kind,
+                  store: store)
+            .equatable()
+    }
+
+    /// The counts go on every few seconds. Only what the menu shows may rebuild it: a tap in that moment is lost.
+    private struct WithOrder: View, Equatable {
+        let id: String
+        let isFirst: Bool
+        let canGoFirst: Bool
+        /// Which store: another server has another one.
+        let source: ObjectIdentifier
+        let kind: BackgroundWork.Kind
+        let store: BackgroundStore
+
+        nonisolated static func == (a: WithOrder, b: WithOrder) -> Bool {
+            a.id == b.id && a.isFirst == b.isFirst && a.canGoFirst == b.canGoFirst && a.source == b.source
+        }
+
+        var body: some View {
+            KindSwitch(known: kind, store: store)
+                .swipeActions(edge: .leading) { if canGoFirst { orderButton } }
+                .contextMenu { if canGoFirst { orderButton } }
+        }
+
+        private var orderButton: some View {
+            Button(isFirst ? "Usual order" : "Do this first", systemImage: isFirst ? "arrow.uturn.backward" : "arrow.up.to.line") {
+                store.putFirst(isFirst ? "" : id)
+            }
+            .tint(.accentColor)
+        }
+    }
+}
+
+private struct KindSwitch: View {
+    /// As it was when the row was made; the store has it as it is.
+    let known: BackgroundWork.Kind
+    let store: BackgroundStore
+
+    private var kind: BackgroundWork.Kind { store.work?.work.first { $0.id == known.id } ?? known }
 
     var body: some View {
-        Toggle(isOn: Binding(get: { store.isOn(kind) }, set: { store.turn(kind, on: $0) })) {
+        let kind = kind
+        return Toggle(isOn: Binding(get: { store.isOn(kind) }, set: { store.turn(kind, on: $0) })) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(kind.name)
                 if let detail = kind.detail, !detail.isEmpty {
@@ -204,15 +248,6 @@ private struct KindRow: View {
             }
         }
         .disabled(kind.locked == true)
-        .swipeActions(edge: .leading) { if canGoFirst { orderButton } }
-        .contextMenu { if canGoFirst { orderButton } }
-    }
-
-    private var orderButton: some View {
-        Button(isFirst ? "Usual order" : "Do this first", systemImage: isFirst ? "arrow.uturn.backward" : "arrow.up.to.line") {
-            store.putFirst(isFirst ? "" : kind.id)
-        }
-        .tint(.accentColor)
     }
 }
 

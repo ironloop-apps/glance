@@ -301,10 +301,10 @@ struct WatchNextView: View {
                     if !store.discover.isEmpty {
                         shelfTitle("Not in your library yet")
                         shelf(store.discover) { item in
-                            PosterCard(title: item.title, poster: item.poster,
+                            PosterCard(id: item.id, reason: item.reason, title: item.title, poster: item.poster,
                                        caption: store.requested.contains(item.id) ? "Requested" : facts(year: item.year, series: item.isSeries),
                                        show: { store.detail = .discover(item) },
-                                       dismiss: { withAnimation { store.dismiss(item) } })
+                                       dismiss: { withAnimation { store.dismiss(item) } }).equatable()
                         }
                     }
                 }
@@ -339,9 +339,9 @@ struct WatchNextView: View {
             if !rest.isEmpty {
                 shelfTitle("Also in your library")
                 shelf(rest) { item in
-                    PosterCard(title: item.title, poster: item.poster, caption: facts(year: item.year, series: item.isSeries),
+                    PosterCard(id: item.id, reason: item.reason, title: item.title, poster: item.poster, caption: facts(year: item.year, series: item.isSeries),
                                show: { store.detail = .library(item) },
-                               dismiss: { withAnimation { store.dismiss(item) } })
+                               dismiss: { withAnimation { store.dismiss(item) } }).equatable()
                 }
             }
         }
@@ -507,7 +507,10 @@ private struct TonightCard: View {
 }
 
 /// Poster, title and year. The reason is in the sheet, where there is room for it.
-private struct PosterCard: View {
+private struct PosterCard: View, Equatable {
+    let id: String
+    /// Not shown here, but in the sheet that a tap opens.
+    let reason: String
     let title: String
     let poster: String
     let caption: String
@@ -518,6 +521,12 @@ private struct PosterCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     // past this a poster is as tall as the screen
     private var width: CGFloat { min(scaled, 180) }
+
+    /// A refresh of the page around it must leave it alone: worked out again, it rebuilds its open
+    /// menu, and a tap in that moment is lost.
+    nonisolated static func == (a: PosterCard, b: PosterCard) -> Bool {
+        a.id == b.id && a.reason == b.reason && a.title == b.title && a.poster == b.poster && a.caption == b.caption
+    }
 
     var body: some View {
         Button(action: show) {

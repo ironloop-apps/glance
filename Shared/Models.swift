@@ -105,7 +105,7 @@ enum BackupResult: String, Decodable {
     }
 }
 
-struct BackupRun: Decodable, Identifiable {
+struct BackupRun: Decodable, Identifiable, Equatable {
     let job: String
     let startedAt: Date
     let durationS: Double
