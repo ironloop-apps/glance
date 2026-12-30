@@ -18,7 +18,7 @@ final class AIStore {
     /// Counts finished switches, for the haptic.
     private(set) var switched = 0
     private(set) var refused = 0
-    /// Account switches on their way, by account: shown as they will be.
+    /// Account switches on their way, by provider and account: shown as they will be.
     private(set) var turning: [String: Bool] = [:]
     private(set) var accountRefusals: [String: String] = [:]
 
@@ -102,32 +102,36 @@ final class AIStore {
         }
     }
 
-    func isOn(_ account: AIAccount) -> Bool { turning[account.id] ?? account.isOn }
+    /// The server names accounts within their provider: two providers may both have a "personal".
+    static func slot(_ account: AIAccount, of choice: AIChoice) -> String { "\(choice.id)/\(account.id)" }
+
+    func isOn(_ account: AIAccount, of choice: AIChoice) -> Bool { turning[Self.slot(account, of: choice)] ?? account.isOn }
 
     /// One of an assistant's sign-ins on or off. The switch moves at once, and back if the server says no.
     @MainActor
     func turn(_ account: AIAccount, of choice: AIChoice, on: Bool) {
         guard let key = account.key, turning.isEmpty, on != account.isOn else { return }
-        turning[key] = on
+        let slot = Self.slot(account, of: choice)
+        turning[slot] = on
         accountRefusals = [:]
         Task {
-            defer { turning[key] = nil }
+            defer { turning[slot] = nil }
             do {
                 status = try await server.client.switchAccount(key, of: choice.id, on: on)
                 confirmations += 1
                 loadError = nil
                 switched += 1
-            } catch APIError.transport(let message, _) {
-                // The answer was lost, maybe not the change: what is true now is asked.
-                if await load(), status?.choices.flatMap(\.severalAccounts).first(where: { $0.key == key })?.isOn == on {
+            } catch {
+                var message = error.localizedDescription
+                if case APIError.transport(let short, _) = error { message = short }
+                // Whatever went wrong, the change may have been made: what is true now is asked.
+                if await load(), status?.choices.first(where: { $0.id == choice.id })?
+                    .severalAccounts.first(where: { $0.key == key })?.isOn == on {
                     switched += 1
                 } else {
-                    accountRefusals[key] = message.asSentence
+                    accountRefusals[slot] = message.asSentence
                     refused += 1
                 }
-            } catch {
-                accountRefusals[key] = error.localizedDescription.asSentence
-                refused += 1
             }
         }
     }

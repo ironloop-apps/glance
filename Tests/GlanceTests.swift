@@ -44,16 +44,17 @@ final class GlanceTests: XCTestCase {
         let gemini = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
         let trial = try XCTUnwrap(gemini.severalAccounts.first { $0.id == "trial" })
         store.turn(trial, of: gemini, on: true)
-        XCTAssertTrue(store.isOn(trial), "at once")
+        XCTAssertTrue(store.isOn(trial, of: gemini), "at once")
         try await wait("answered") { store.turning.isEmpty }
         let after = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
         XCTAssertEqual(after.severalAccounts.first { $0.id == "trial" }?.isOn, true)
         let pro = try XCTUnwrap(after.severalAccounts.first)
         store.turn(pro, of: after, on: false)
-        XCTAssertFalse(store.isOn(pro))
+        XCTAssertFalse(store.isOn(pro, of: after))
         try await wait("refused") { store.turning.isEmpty }
-        XCTAssertTrue(store.isOn(pro))
-        XCTAssertNotNil(store.accountRefusals["pro"])
+        XCTAssertTrue(store.isOn(pro, of: after))
+        XCTAssertNotNil(store.accountRefusals["gemini/pro"])
+        XCTAssertNil(store.accountRefusals["pro"], "never another provider's account of the same name")
     }
 
     func testSampleAnswersDecode() async throws {

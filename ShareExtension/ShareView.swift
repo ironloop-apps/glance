@@ -96,7 +96,7 @@ struct ShareView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(sent ? "Done" : "Cancel") { done() }
+                    Button(sent ? "Done" : sending == nil ? "Cancel" : "Close") { done() }
                 }
             }
             .task {
@@ -130,9 +130,17 @@ struct ShareView: View {
                 try? await Task.sleep(for: .milliseconds(900))
                 done()
             } catch {
-                status = error.localizedDescription
+                status = Self.words(error)
             }
         }
+    }
+
+    /// A lost answer says nothing about what was sent: it isn't called a failure, so it isn't sent twice unseen.
+    private static func words(_ error: Error) -> String {
+        if case APIError.transport(_, let code?) = error, code == .timedOut || code == .networkConnectionLost {
+            return "No answer came back. It may have arrived all the same, so look before you send it again."
+        }
+        return error.localizedDescription
     }
 
     private func loadTargets() async {
@@ -187,7 +195,7 @@ struct ShareView: View {
                     ? "Uploaded, but the server's answer wasn't understood."
                     : "Saved to \(target.label), but the server's answer wasn't understood."
             } catch {
-                status = error.localizedDescription
+                status = Self.words(error)
             }
         }
     }

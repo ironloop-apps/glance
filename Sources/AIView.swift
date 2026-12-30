@@ -286,7 +286,7 @@ private struct AccountRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if account.key != nil {
-                Toggle(isOn: Binding(get: { store.isOn(account) }, set: { store.turn(account, of: choice, on: $0) })) { words }
+                Toggle(isOn: Binding(get: { store.isOn(account, of: choice) }, set: { store.turn(account, of: choice, on: $0) })) { words }
                     .tint(choice.color)
                     .disabled(!store.turning.isEmpty)
             } else {
@@ -294,7 +294,7 @@ private struct AccountRows: View {
             }
             // One that is off keeps its limits in view, in grey: they say whether it is worth switching on.
             Group {
-                ForEach(account.quotas) { QuotaMeter(quota: $0, tint: store.isOn(account) ? choice.color : .gray, account: account.label) }
+                ForEach(account.quotas) { QuotaMeter(quota: $0, tint: store.isOn(account, of: choice) ? choice.color : .gray, account: account.label) }
                 if account.signedIn, account.quotas.isEmpty {
                     Text("Quota not reported.").font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -307,8 +307,8 @@ private struct AccountRows: View {
             Text(account.label).font(.headline)
             Text(account.state()).font(.subheadline).foregroundStyle(stateColor)
                 // what it says is about before, until the server answers
-                .opacity(store.turning[account.id] == nil ? 1 : 0.4)
-            if let refusal = store.accountRefusals[account.id] {
+                .opacity(store.turning[AIStore.slot(account, of: choice)] == nil ? 1 : 0.4)
+            if let refusal = store.accountRefusals[AIStore.slot(account, of: choice)] {
                 Text(refusal).font(.subheadline).foregroundStyle(.orange)
             }
         }
