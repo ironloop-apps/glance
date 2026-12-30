@@ -187,7 +187,9 @@ final class ActionsStore {
         guard server.isConfigured else { return }
         do {
             let before = Set(actions.filter { !$0.isAvailable }.map(\.id))
-            actions = try await server.client.actions().actions
+            let latest = try await server.client.actions().actions
+            // set only when it changed, or everything showing it is worked out again on each refresh
+            if latest != actions { actions = latest }
             // back on offer: a check mark from last time would read as "is on"
             for action in actions where action.isAvailable && before.contains(action.id) { results[action.id] = nil }
             loaded = true
@@ -232,7 +234,7 @@ final class ActionsStore {
         guard sequence > latestRecentSequence else { return .loaded }
         latestRecentSequence = sequence
         let priorKnown = knownJobIDs
-        recent = list.jobs
+        if list.jobs != recent { recent = list.jobs }
         knownJobIDs.formUnion(recent.map(\.id))
 
         let runningByAction = Dictionary(

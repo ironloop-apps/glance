@@ -48,18 +48,38 @@ struct RunButton<Content: View>: View {
 }
 
 /// Touch-and-hold menu shared by the tiles on Home and the rows in Actions.
+/// Every refresh replaces the runs this reads. What the menu shows is worked out apart from its
+/// buttons, so an open menu is only built again when it changes: rebuilt under a finger, it lost the tap.
 struct ActionMenu: View {
     let action: HomelabAction
     let store: ActionsStore
 
     var body: some View {
-        if store.latest(action.id) != nil || store.errors[action.id] != nil {
-            Button("Show last run", systemImage: "text.alignleft") { store.show(action.id) }
+        Items(id: action.id,
+              hasRun: store.latest(action.id) != nil || store.errors[action.id] != nil,
+              pinned: store.isPinned(action.id),
+              source: ObjectIdentifier(store),
+              store: store)
+            .equatable()
+    }
+
+    private struct Items: View, Equatable {
+        let id: String
+        let hasRun: Bool
+        let pinned: Bool
+        /// Which store: another server has another one.
+        let source: ObjectIdentifier
+        let store: ActionsStore
+
+        nonisolated static func == (a: Items, b: Items) -> Bool {
+            a.id == b.id && a.hasRun == b.hasRun && a.pinned == b.pinned && a.source == b.source
         }
-        if store.isPinned(action.id) {
-            Button("Remove from Home", systemImage: "pin.slash") { store.togglePin(action.id) }
-        } else {
-            Button("Add to Home", systemImage: "pin") { store.togglePin(action.id) }
+
+        var body: some View {
+            if hasRun {
+                Button("Show last run", systemImage: "text.alignleft") { store.show(id) }
+            }
+            Button(pinned ? "Remove from Home" : "Add to Home", systemImage: pinned ? "pin.slash" : "pin") { store.togglePin(id) }
         }
     }
 }

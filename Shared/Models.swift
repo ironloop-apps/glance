@@ -187,7 +187,7 @@ struct Disk: Decodable, Identifiable {
     var usedFraction: Double { size == 0 ? 0 : Double(used) / Double(size) }
 }
 
-struct HomelabAction: Decodable, Identifiable {
+struct HomelabAction: Decodable, Identifiable, Equatable {
     let id: String
     let label: String
     let description: String?
@@ -213,7 +213,7 @@ struct JobList: Decodable {
     let jobs: [Job]
 }
 
-struct Job: Decodable, Identifiable {
+struct Job: Decodable, Identifiable, Equatable {
     let id: String
     let action: String
     let state: JobState

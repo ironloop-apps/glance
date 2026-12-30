@@ -42,15 +42,25 @@ final class EveryButtonTests: XCTestCase {
         let found = app.buttons.matching(NSPredicate(format: contains ? "label CONTAINS %@" : "label == %@", label)).firstMatch
         // a list makes its rows as they come near
         if !found.waitForExistence(timeout: 5) {
-            for _ in 0..<5 where !found.exists { app.swipeUp(velocity: .slow) }
+            for _ in 0..<5 where !found.exists { scroll(up: true) }
         }
         XCTAssertTrue(found.waitForExistence(timeout: 5), "no button: \(label)", line: line)
         for _ in 0..<8 where !found.isHittable {
             // above the screen, or under the title: back up to it
-            if found.exists, !found.frame.isEmpty, found.frame.midY < 130 { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+            if found.exists, !found.frame.isEmpty, found.frame.midY < min(130, app.frame.height / 4) { scroll(up: false) } else { scroll(up: true) }
         }
         XCTAssertTrue(found.isHittable, "can't be pressed: \(label)", line: line)
         return found
+    }
+
+    /// A phone on its side: swipeUp() begins on the tab bar there and the page doesn't move, so beside it.
+    private func scroll(up: Bool) {
+        guard app.frame.width > app.frame.height, app.frame.height < 500 else {
+            return up ? app.swipeUp(velocity: .slow) : app.swipeDown(velocity: .slow)
+        }
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.72))
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.35))
+        (up ? low : high).press(forDuration: 0.05, thenDragTo: up ? high : low)
     }
 
     private func title(_ text: String, _ seconds: Double = 12, line: UInt = #line) {
@@ -82,7 +92,10 @@ final class EveryButtonTests: XCTestCase {
         XCTFail("no confirmation: \(label)", line: line)
     }
 
-    private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
+    /// On an iPad on its side the first button up there can be the sidebar's.
+    private func back() {
+        app.navigationBars.buttons.matching(NSPredicate(format: "identifier != 'ToggleSidebar' AND NOT label CONTAINS[c] 'sidebar'")).firstMatch.tap()
+    }
 
     private func gone(_ label: String, contains: Bool = true, _ seconds: Double = 12, line: UInt = #line) {
         XCTAssertTrue(any(label, contains: contains).waitForNonExistence(timeout: seconds), "still on screen: \(label)", line: line)
