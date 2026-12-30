@@ -38,7 +38,7 @@ struct CheckupSection: View {
     }
 }
 
-/// What the server finds in our own apps at night: how much it may do, what it did, and
+/// What the server finds in our own apps: how much it may do, what it did, and
 /// what it found. Nothing here builds or releases anything.
 struct CheckupView: View {
     let store: CheckupStore
@@ -215,9 +215,7 @@ private struct NightSection: View {
     }
 
     private var title: String {
-        if night.running { return "Tonight" }
-        // it starts after midnight, so last night is today's date
-        return DateText.dayOffset(night.startedAt, now: Date(), calendar: .current) == 0 ? "Last night" : "Last look, \(DateText.day(night.startedAt))"
+        return DateText.dayOffset(night.startedAt, now: Date(), calendar: .current) == 0 ? "Today" : "Last look, \(DateText.day(night.startedAt))"
     }
 }
 

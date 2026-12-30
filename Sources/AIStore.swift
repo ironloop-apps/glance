@@ -24,6 +24,7 @@ final class AIStore {
 
     /// Counts switches the server confirmed: an answer asked for before one is out of date.
     private var confirmations = 0
+    private var order = InOrder()
 
     private let server: Connection
     private let confirmTimeout: TimeInterval
@@ -46,9 +47,9 @@ final class AIStore {
     func load() async -> Bool {
         guard server.isConfigured else { return false }
         do {
-            let before = confirmations
+            let before = confirmations, number = order.ask()
             let now = try await server.client.ai()
-            guard before == confirmations else { return true }
+            guard before == confirmations, order.isNews(number) else { return true }
             status = now
             // switched from somewhere else after all
             refusals[now.provider] = nil

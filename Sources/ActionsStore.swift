@@ -64,6 +64,7 @@ final class ActionsStore {
     private var unreadableJobs: Set<String> = []
     /// Orders overlapping recent-job loads so an older answer never overwrites a newer one.
     private var recentSequence = 0
+    private var order = InOrder()
     private var latestRecentSequence = 0
     /// Failures nobody has opened or closed yet, oldest first.
     private var unseen: [Notice] = []
@@ -186,16 +187,19 @@ final class ActionsStore {
     func load() async {
         guard server.isConfigured else { return }
         do {
-            let before = Set(actions.filter { !$0.isAvailable }.map(\.id))
+            let number = order.ask()
             let latest = try await server.client.actions().actions
+            // also an old answer says that the server is there
+            misses = 0
+            stale = nil
+            guard order.isNews(number) else { return }
+            let before = Set(actions.filter { !$0.isAvailable }.map(\.id))
             // set only when it changed, or everything showing it is worked out again on each refresh
             if latest != actions { actions = latest }
             // back on offer: a check mark from last time would read as "is on"
             for action in actions where action.isAvailable && before.contains(action.id) { results[action.id] = nil }
             loaded = true
             loadError = nil
-            misses = 0
-            stale = nil
         } catch {
             if isCancellation(error) { return }
             misses += 1

@@ -678,7 +678,7 @@ final class EveryButtonTests: XCTestCase {
         // on Home while it is new, and not counted as a problem
         button("3 new findings in your apps", contains: true).tap()
         title("App check-up")
-        see("Waits for the night")
+        see("Waits for tomorrow")
         let dial = app.segmentedControls.firstMatch
         XCTAssertTrue(dial.buttons["Even"].isSelected)
         snap("checkup")
@@ -687,7 +687,7 @@ final class EveryButtonTests: XCTestCase {
         XCTAssertTrue(dial.buttons["Off"].isSelected)
         snap("checkup-off")
         dial.buttons["Easy"].tap()
-        see("Waits for the night")
+        see("Waits for tomorrow")
         button("Undoing one tick", contains: true).tap()
         title("Tasks, Reminders")
         see("Tick the same reminder twice")

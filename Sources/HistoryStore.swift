@@ -10,6 +10,7 @@ final class HistoryStore {
     private(set) var loaded = false
 
     private let server: Connection
+    private var order = InOrder()
 
     init(server: Connection = AppSettings.shared.connection) {
         self.server = server
@@ -19,7 +20,9 @@ final class HistoryStore {
     func load() async -> Bool {
         guard server.isConfigured else { return false }
         do {
+            let number = order.ask()
             let history = try await server.client.homeHistory(days: 7)
+            guard order.isNews(number) else { return true }
             events = history.events
             loadError = nil
             unsupported = false

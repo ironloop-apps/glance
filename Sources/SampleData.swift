@@ -135,12 +135,12 @@ enum SampleData {
       "mode": "even",
       "modes": [
         {"id":"off","name":"Off","detail":"Nothing is looked at, asked or run."},
-        {"id":"easy","name":"Easy","detail":"A few parts a night, only while the limits are hardly used."},
-        {"id":"even","name":"Even","detail":"About ten parts a night, from what everything else leaves over."},
-        {"id":"wild","name":"Wild","detail":"As much as fits into the night. It stops when a limit is nearly used up."}
+        {"id":"easy","name":"Easy","detail":"A few parts a day, only while the limits are hardly used."},
+        {"id":"even","name":"Even","detail":"All day, from what everything else leaves over."},
+        {"id":"wild","name":"Wild","detail":"As much as fits into the day. It stops when a limit is nearly used up."}
       ],
       "state": "asleep",
-      "line": "Waits for the night",
+      "line": "Waits for tomorrow",
       "nextAt": "2026-10-04T01:00:00Z",
       "looked": 143,
       "total": 210,

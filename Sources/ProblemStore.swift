@@ -131,6 +131,7 @@ final class ProblemStore {
     /// Triggers VoiceOver announcement when a fix finishes.
     private(set) var lastAnnouncement: (id: UUID, text: String)?
 
+    private var orders: [ProblemSubject: InOrder] = [:]
     private var fixTasks: [ProblemSubject: Task<Void, Never>] = [:]
     private let server: Connection
     private let services: ServicesStore
@@ -184,11 +185,14 @@ final class ProblemStore {
         current.loadError = nil
         entries[subject] = current
         do {
+            let number = orders[subject, default: InOrder()].ask()
             let detail = try await server.client.problem(kind: subject.kind, name: subject.name)
             unsupported = false
             var updated = entries[subject] ?? current
-            updated.detail = detail
-            updated.followUp.noticed(detail)
+            if orders[subject, default: InOrder()].isNews(number) {
+                updated.detail = detail
+                updated.followUp.noticed(detail)
+            }
             updated.loading = false
             updated.loadError = nil
             entries[subject] = updated
@@ -253,7 +257,9 @@ final class ProblemStore {
             while !Task.isCancelled {
                 let result: Result<ProblemDetail, Error>
                 do {
+                    let number = self.orders[subject, default: InOrder()].ask()
                     let detail = try await self.server.client.problem(kind: subject.kind, name: subject.name)
+                    guard self.orders[subject, default: InOrder()].isNews(number) else { continue }
                     self.unsupported = false
                     result = .success(detail)
                 } catch {
@@ -300,7 +306,9 @@ final class ProblemStore {
 
     @MainActor
     private func refreshQuietly(_ subject: ProblemSubject) async {
-        if let detail = try? await server.client.problem(kind: subject.kind, name: subject.name) {
+        let number = orders[subject, default: InOrder()].ask()
+        if let detail = try? await server.client.problem(kind: subject.kind, name: subject.name),
+           orders[subject, default: InOrder()].isNews(number) {
             var updated = entries[subject] ?? Entry()
             updated.detail = detail
             updated.loadError = nil

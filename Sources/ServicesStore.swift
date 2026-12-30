@@ -28,6 +28,7 @@ final class ServicesStore {
     // One failure on an empty screen is usually a restarted task or a slow
     // first connection; only a second one is worth showing.
     private var consecutiveFailures = 0
+    private var order = InOrder()
 
     let server: Connection
 
@@ -39,12 +40,14 @@ final class ServicesStore {
     func load() async {
         guard server.isConfigured else { return }
         do {
+            let number = order.ask()
             let list = try await server.client.services()
             // the server answers even when it cannot see its services
             if let why = list.error, !why.isEmpty, list.services.isEmpty { throw APIError.transport(why.asSentence) }
-            state = .loaded(list.services)
+            // also an old answer says that the server is there
             consecutiveFailures = 0
             stale = nil
+            if order.isNews(number) { state = .loaded(list.services) }
         } catch {
             if isCancellation(error) { return }
             // keep showing what we have; only an empty screen becomes an error

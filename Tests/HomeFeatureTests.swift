@@ -432,4 +432,12 @@ final class HomeFeatureTests: XCTestCase {
         while store.isAsking { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertTrue(store.unsupported)
     }
+
+    func testAnOlderAnswerIsNotShownAfterANewerOne() {
+        var order = InOrder()
+        let first = order.ask(), second = order.ask()
+        XCTAssertTrue(order.isNews(second))
+        XCTAssertFalse(order.isNews(first))
+        XCTAssertTrue(order.isNews(order.ask()))
+    }
 }

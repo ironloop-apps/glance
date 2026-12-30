@@ -340,7 +340,7 @@ actor SampleServer {
         try await pause(0.5)
         if let mode = body["mode"] as? String {
             checkup["mode"] = mode
-            (checkup["state"], checkup["line"]) = mode == "off" ? ("off", "Your apps are not being looked at") : ("asleep", "Waits for the night")
+            (checkup["state"], checkup["line"]) = mode == "off" ? ("off", "Your apps are not being looked at") : ("asleep", "Waits for tomorrow")
             checkup["nextAt"] = mode == "off" ? nil : Date.iso8601Plain.string(from: Date().addingTimeInterval(6 * 3600))
         }
         if let notify = body["notify"] { checkup["notify"] = notify }

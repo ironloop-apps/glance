@@ -30,6 +30,7 @@ final class CheckupStore {
     private var presses: [String: Int] = [:]
     /// Counts confirmed changes: an answer asked for before one is out of date.
     private var confirmations = 0
+    private var order = InOrder()
     /// One change at a time, in the order they were pressed.
     private var last: Task<Void, Never>?
 
@@ -124,9 +125,9 @@ final class CheckupStore {
     func load() async -> Bool {
         guard server.isConfigured else { return false }
         do {
-            let before = confirmations
+            let before = confirmations, number = order.ask()
             let now = try await server.client.checkup()
-            guard before == confirmations else { return true }
+            guard before == confirmations, order.isNews(number) else { return true }
             checkup = now
             loadError = nil
             unsupported = false
