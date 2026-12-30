@@ -817,7 +817,7 @@ final class EveryButtonTests: XCTestCase {
         confirm("Restart")
         sleep(1)
         snapAsk("ask-03-fixing", suffix)
-        see("Working again", contains: true, 18)
+        see("Working again", contains: true, 45)
         snapAsk("ask-04-fixed", suffix)
         back()
 

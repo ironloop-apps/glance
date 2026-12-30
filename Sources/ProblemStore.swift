@@ -19,6 +19,8 @@ struct FixFollowUp: Equatable {
     }
 
     private(set) var phase: Phase = .idle
+    /// When it first read fine in these checks, if it still does.
+    private var fineSince: TimeInterval?
 
     var isWorking: Bool {
         switch phase {
@@ -49,6 +51,7 @@ struct FixFollowUp: Equatable {
             phase = .notFixed(fix, reason: error)
             return false
         }
+        fineSince = nil
         phase = .polling(fix, checks: 0)
         return true
     }
@@ -56,15 +59,24 @@ struct FixFollowUp: Equatable {
     mutating func receiveCheck(
         _ result: Result<ProblemDetail, Error>,
         elapsed: TimeInterval,
-        maxWait: TimeInterval = 90
+        maxWait: TimeInterval = 90,
+        staysFine: TimeInterval = 15
     ) -> CheckDecision {
         guard case .polling(let fix, let checks) = phase else { return .doneNotFixed }
         switch result {
         case .success(let detail):
             if detail.state == .fine {
-                phase = .fixed(fix)
-                return .doneFixed
+                // Once isn't enough: what crashes again reads fine for its first seconds.
+                let since = fineSince ?? elapsed
+                fineSince = since
+                if elapsed - since >= staysFine {
+                    phase = .fixed(fix)
+                    return .doneFixed
+                }
+                phase = .polling(fix, checks: checks + 1)
+                return .continueWaiting
             }
+            fineSince = nil
             // one that is still starting gets longer
             if elapsed >= (detail.state == .warning ? maxWait * 2 : maxWait) {
                 phase = .notFixed(fix, reason: nil)
@@ -126,6 +138,7 @@ final class ProblemStore {
     private let initialDelay: Duration
     private let pollInterval: Duration
     private let maxWait: TimeInterval
+    private let staysFine: TimeInterval
     private let onSettled: (@MainActor () async -> Void)?
 
     init(
@@ -135,6 +148,7 @@ final class ProblemStore {
         initialDelay: Duration = .seconds(3),
         pollInterval: Duration = .seconds(5),
         maxWait: TimeInterval = 90,
+        staysFine: TimeInterval = 15,
         onSettled: (@MainActor () async -> Void)? = nil
     ) {
         self.server = server
@@ -143,6 +157,7 @@ final class ProblemStore {
         self.initialDelay = initialDelay
         self.pollInterval = pollInterval
         self.maxWait = maxWait
+        self.staysFine = staysFine
         self.onSettled = onSettled
     }
 
@@ -255,7 +270,8 @@ final class ProblemStore {
                     result,
                     elapsed: Date().timeIntervalSince(pollStart),
                     // a monitor looks only once a minute, and the server asks it later still
-                    maxWait: subject.kind == .service ? self.maxWait : self.maxWait * 2
+                    maxWait: subject.kind == .service ? self.maxWait : self.maxWait * 2,
+                    staysFine: self.staysFine
                 )
                 self.entries[subject] = updated
 

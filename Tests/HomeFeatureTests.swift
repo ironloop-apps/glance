@@ -169,7 +169,11 @@ final class HomeFeatureTests: XCTestCase {
         XCTAssertTrue(fixedMachine.fixTriggered(succeeded: true, uncertain: false, error: nil))
         XCTAssertEqual(fixedMachine.receiveCheck(.success(ProblemDetail(state: .warning)), elapsed: 3), .continueWaiting)
         XCTAssertEqual(fixedMachine.receiveCheck(.success(ProblemDetail(state: .warning)), elapsed: 8), .continueWaiting)
-        XCTAssertEqual(fixedMachine.receiveCheck(.success(ProblemDetail(state: .fine)), elapsed: 13), .doneFixed)
+        XCTAssertEqual(fixedMachine.receiveCheck(.success(ProblemDetail(state: .fine)), elapsed: 13), .continueWaiting, "fine once could be the moment before it crashes again")
+        XCTAssertEqual(fixedMachine.receiveCheck(.success(ProblemDetail(state: .broken)), elapsed: 18), .continueWaiting)
+        XCTAssertEqual(fixedMachine.receiveCheck(.success(ProblemDetail(state: .fine)), elapsed: 23), .continueWaiting)
+        XCTAssertEqual(fixedMachine.receiveCheck(.failure(APIError.transport("timeout", .timedOut)), elapsed: 33), .continueWaiting)
+        XCTAssertEqual(fixedMachine.receiveCheck(.success(ProblemDetail(state: .fine)), elapsed: 38), .doneFixed)
         XCTAssertEqual(fixedMachine.phase, .fixed(fix))
         XCTAssertFalse(fixedMachine.isWorking)
 
@@ -201,7 +205,8 @@ final class HomeFeatureTests: XCTestCase {
         machine.start(fix)
         machine.fixTriggered(succeeded: true, uncertain: false, error: nil)
         XCTAssertEqual(machine.receiveCheck(.success(ProblemDetail(state: .warning)), elapsed: 100, maxWait: 90), .continueWaiting)
-        XCTAssertEqual(machine.receiveCheck(.success(ProblemDetail(state: .fine)), elapsed: 120, maxWait: 90), .doneFixed)
+        XCTAssertEqual(machine.receiveCheck(.success(ProblemDetail(state: .fine)), elapsed: 120, maxWait: 90), .continueWaiting)
+        XCTAssertEqual(machine.receiveCheck(.success(ProblemDetail(state: .fine)), elapsed: 135, maxWait: 90), .doneFixed)
         machine.noticed(ProblemDetail(state: .fine))
         XCTAssertEqual(machine.phase, .fixed(fix))
         machine.noticed(ProblemDetail(state: .broken))
@@ -254,7 +259,8 @@ final class HomeFeatureTests: XCTestCase {
             actions: actions,
             initialDelay: .milliseconds(10),
             pollInterval: .milliseconds(10),
-            maxWait: 5
+            maxWait: 5,
+            staysFine: 0
         )
         await store.load(subject)
         checkCount = 0

@@ -207,6 +207,15 @@ struct ProblemView: View {
 
         if case .fixed = phase {
             fixedBanner
+        } else if working, detail.state == .fine {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Making sure it stays that way…").foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .accessibilityElement(children: .combine)
         } else if detail.state != .fine || working {
             if case .notFixed(_, let reason) = phase {
                 VStack(alignment: .leading, spacing: 4) {
