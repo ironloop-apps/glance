@@ -16,12 +16,13 @@ final class Flight: @unchecked Sendable, Identifiable {
     let query: [String: String]
     let body: [String: Any]
     let rawBody: Data?
+    let tag: String?
 
     private let lock = NSLock()
     private var cont: CheckedContinuation<(Data, Int), Error>?
     private var settled: NetResult?
 
-    init(id: Int, request: URLRequest) {
+    init(id: Int, request: URLRequest, tag: String? = nil) {
         self.id = id
         self.request = request
         self.method = request.httpMethod ?? "GET"
@@ -33,6 +34,7 @@ final class Flight: @unchecked Sendable, Identifiable {
         self.query = q
         self.rawBody = request.httpBody
         self.body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        self.tag = tag
     }
 
     var isSettled: Bool {
@@ -73,9 +75,13 @@ final class Flight: @unchecked Sendable, Identifiable {
 /// Fake network layer installed into `APIClient.stand` for one situation.
 @MainActor
 final class Net {
+    @TaskLocal static var requestTag: String?
+
     private(set) var flights: [Flight] = []
     private var nextID = 0
     var allowedHosts: Set<String> = []
+    /// Called synchronously on `@MainActor` when a request is asked.
+    var onRequest: ((Flight) -> Void)?
     /// When set, requests answer immediately through this closure instead of queuing.
     var autoRespond: ((Flight) -> NetResult)?
 
@@ -108,6 +114,8 @@ final class Net {
     }
 
     func uninstall() {
+        onRequest = nil
+        autoRespond = nil
         cancelAll()
         APIClient.stand = nil
     }
@@ -115,10 +123,11 @@ final class Net {
     @MainActor
     private func handle(_ request: URLRequest) async throws -> (Data, Int) {
         nextID += 1
-        let flight = Flight(id: nextID, request: request)
+        let flight = Flight(id: nextID, request: request, tag: Self.requestTag)
         if !allowedHosts.isEmpty && !allowedHosts.contains(flight.host) {
             throw CancellationError()
         }
+        onRequest?(flight)
         if let autoRespond {
             return try autoRespond(flight).get()
         }

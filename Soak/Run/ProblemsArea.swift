@@ -21,7 +21,7 @@ final class ProblemsArea: Area {
         case .manualRefresh: Op(name: "manualRefresh", weight: 8, a: 3, kind: "refresh")
         case .applyFix: Op(name: "applyFix", weight: 18, a: 3, b: 2, kind: "fix", choosesFirst: true)
         case .doubleFix: Op(name: "doubleFix", weight: 6, a: 3, kind: "doubleFix")
-        case .deliver: Op(name: "deliver", weight: 28, a: 5, kind: "deliver")
+        case .deliver: Op(name: "deliver", weight: 28, a: 5, b: 2, kind: "deliver")
         case .serverStateChange: Op(name: "serverStateChange", weight: 12, a: 3, b: 3, kind: "stateChange")
         case .followUpCheck: Op(name: "followUpCheck", weight: 16, a: 4, b: 5, kind: "followUp")
         case .toggleOlderServer: Op(name: "toggleOlderServer", weight: 4, a: 2, kind: "older")
@@ -45,8 +45,12 @@ final class ProblemsArea: Area {
     private var missingSubject = false
     private var states: [ProblemSubject: ProblemState] = [:]
     private var loadTasks: [Task<Void, Never>] = []
-    private var explicitLoadFlightIDs: Set<Int> = []
-    private var completedExplicitLoads = 0
+    private var explicitLoadTasks: [String: Task<Void, Never>] = [:]
+    private var tagCounter = 0
+    private var problemSnapshot: [Int: (subject: ProblemSubject, state: ProblemState, older: Bool)] = [:]
+    private var shownAskID: [ProblemSubject: Int] = [:]
+    private var shownByHand: [ProblemSubject: Bool] = [:]
+    private var shownDetailState: [ProblemSubject: ProblemState] = [:]
 
     // Simulated FixFollowUp machine for exact 15s staysFine & trouble-coming-back rules
     private var followUp = FixFollowUp()
@@ -66,6 +70,7 @@ final class ProblemsArea: Area {
         self.stage = stage
         stage.begin(seed: 203)
         net.install(baseURL: "https://problems-\(stage.nextUUID().uuidString).example.com")
+        net.onRequest = { [weak self] f in self?.captureRequest(f) }
         services = ServicesStore()
         actions = ActionsStore(recoverPolls: 1, recoverInterval: .zero, followInterval: .zero)
         store = ProblemStore(
@@ -79,6 +84,11 @@ final class ProblemsArea: Area {
         olderServer = s.setup[0] == 1
         missingSubject = false
         for sub in Self.subjects { states[sub] = .broken }
+        explicitLoadTasks = [:]
+        problemSnapshot = [:]
+        shownAskID = [:]
+        shownByHand = [:]
+        shownDetailState = [:]
         followUp = FixFollowUp()
         followUpStart = stage.seconds
         fineSinceSim = nil
@@ -121,6 +131,9 @@ final class ProblemsArea: Area {
         }
         for t in loadTasks { await t.value }
         loadTasks.removeAll()
+        for sub in Self.subjects {
+            await store.load(sub, manualRefresh: false)
+        }
         net.autoRespond = nil
     }
 
@@ -129,6 +142,12 @@ final class ProblemsArea: Area {
             stage.check("problem.settled", !store.isFixing(sub),
                         "Once all answers arrive, no problem fix remains stuck working",
                         expected: "not fixing \(sub.name)", got: "still fixing")
+            if !olderServer {
+                stage.check("problem.matchesServer", store.entry(for: sub).detail?.state == states[sub],
+                            "Once all answers arrive, problem state matches the server",
+                            expected: "\(states[sub]?.rawValue ?? "nil")",
+                            got: "\(store.entry(for: sub).detail?.state.rawValue ?? "nil")")
+            }
         }
         let fineSince = ProblemDetail(
             kind: .service, name: "scraper", state: .fine,
@@ -139,8 +158,16 @@ final class ProblemsArea: Area {
                     expected: "nil", got: fineSince ?? "nil")
     }
 
-    private func detailDict(for sub: ProblemSubject) -> [String: Any] {
-        let st = states[sub] ?? .broken
+    private func captureRequest(_ f: Flight) {
+        guard f.method == "GET", f.path == "/api/v1/house/problem" else { return }
+        let kind = ProblemSubject.Kind(rawValue: f.query["kind"] ?? "") ?? .service
+        let name = f.query["name"] ?? "scraper"
+        let sub = ProblemSubject(kind: kind, name: name)
+        problemSnapshot[f.id] = (sub, states[sub] ?? .broken, olderServer)
+    }
+
+    private func detailDict(for sub: ProblemSubject, state override: ProblemState? = nil) -> [String: Any] {
+        let st = override ?? states[sub] ?? .broken
         let fixes: [[String: Any]]
         if sub.kind == .service {
             fixes = [["service": sub.name, "label": "Restart \(sub.name)", "detail": "", "recommended": true, "confirm": true]]
@@ -169,10 +196,17 @@ final class ProblemsArea: Area {
             return Net.json(["jobs": []])
         }
         if f.path == "/api/v1/house/problem" {
-            if olderServer { return Net.text(404, "404 page not found") }
+            let snap = problemSnapshot[f.id]
+            if snap?.older ?? olderServer { return Net.text(404, "404 page not found") }
             let kind = ProblemSubject.Kind(rawValue: f.query["kind"] ?? "") ?? .service
             let name = f.query["name"] ?? "scraper"
-            return Net.json(detailDict(for: ProblemSubject(kind: kind, name: name)))
+            let sub = snap?.subject ?? ProblemSubject(kind: kind, name: name)
+            let st = snap?.state ?? (states[sub] ?? .broken)
+            if f.id > shownAskID[sub, default: 0] {
+                shownAskID[sub] = f.id
+                shownDetailState[sub] = st
+            }
+            return Net.json(detailDict(for: sub, state: st))
         }
         if f.method == "POST", f.path.hasSuffix("/restart") {
             let parts = f.path.split(separator: "/").map(String.init)
@@ -197,17 +231,17 @@ final class ProblemsArea: Area {
             let other = Self.subjects[(s.a + 1) % Self.subjects.count]
             let otherBefore = store.entry(for: other)
             let wasFixing = store.isFixing(sub)
-            let beforeFlights = Set(net.flights.map(\.id))
-            let t = Task { @MainActor in
-                await store.load(sub, manualRefresh: false)
-                if !wasFixing { self.completedExplicitLoads += 1 }
+            tagCounter += 1
+            let tag = "prob-\(tagCounter)"
+            let t = Net.$requestTag.withValue(tag) {
+                Task { @MainActor in
+                    await store.load(sub, manualRefresh: false)
+                }
             }
+            if !wasFixing { explicitLoadTasks[tag] = t }
             loadTasks.append(t)
             if !wasFixing {
-                await net.waitUntil { self.net.flights.contains { !beforeFlights.contains($0.id) && $0.path == "/api/v1/house/problem" } }
-                for f in net.flights where !beforeFlights.contains(f.id) && f.path == "/api/v1/house/problem" {
-                    explicitLoadFlightIDs.insert(f.id)
-                }
+                await net.waitUntil { self.net.flights.contains { $0.tag == tag } }
             } else {
                 await net.pump()
             }
@@ -222,16 +256,16 @@ final class ProblemsArea: Area {
             stage.say("opens problem \(sub.name)")
 
         case .manualRefresh:
-            let beforeFlights = Set(net.flights.map(\.id))
-            let t = Task { @MainActor in
-                await store.load(sub, manualRefresh: true)
-                self.completedExplicitLoads += 1
+            tagCounter += 1
+            let tag = "prob-\(tagCounter)"
+            let t = Net.$requestTag.withValue(tag) {
+                Task { @MainActor in
+                    await store.load(sub, manualRefresh: true)
+                }
             }
+            explicitLoadTasks[tag] = t
             loadTasks.append(t)
-            await net.waitUntil { self.net.flights.contains { !beforeFlights.contains($0.id) && $0.path == "/api/v1/house/problem" } }
-            for f in net.flights where !beforeFlights.contains(f.id) && f.path == "/api/v1/house/problem" {
-                explicitLoadFlightIDs.insert(f.id)
-            }
+            await net.waitUntil { self.net.flights.contains { $0.tag == tag } }
             stage.say("refreshes problem \(sub.name)")
 
         case .applyFix:
@@ -269,7 +303,7 @@ final class ProblemsArea: Area {
             stage.say("taps fix again while \(sub.name) is still working (ignored)")
 
         case .deliver:
-            await deliverNext(mode: s.a)
+            await deliverNext(mode: s.a, pickLast: s.b == 1)
 
         case .serverStateChange:
             let options: [ProblemState] = [.broken, .warning, .fine]
@@ -290,7 +324,10 @@ final class ProblemsArea: Area {
                 services = ServicesStore()
                 actions = ActionsStore(recoverPolls: 1, recoverInterval: .zero, followInterval: .zero)
                 store = ProblemStore(services: services, actions: actions, initialDelay: .zero, pollInterval: .zero, maxWait: 5.0, staysFine: 0)
-                explicitLoadFlightIDs.removeAll()
+                explicitLoadTasks.removeAll()
+                problemSnapshot.removeAll()
+                shownAskID.removeAll()
+                shownDetailState.removeAll()
                 net.autoRespond = { [weak self] f in
                     guard let self else { return .failure(CancellationError()) }
                     return self.autoReply(f)
@@ -309,23 +346,23 @@ final class ProblemsArea: Area {
         }
     }
 
-    private func deliverNext(mode: Int) async {
-        guard let flight = net.takeFirst() else { return }
+    private func deliverNext(mode: Int, pickLast: Bool) async {
+        guard let flight = pickLast ? net.takeLast() : net.takeFirst() else { return }
 
         if flight.path == "/api/v1/house/problem" {
+            let snap = problemSnapshot[flight.id]
             let kind = ProblemSubject.Kind(rawValue: flight.query["kind"] ?? "") ?? .service
             let name = flight.query["name"] ?? "scraper"
-            let sub = ProblemSubject(kind: kind, name: name)
+            let sub = snap?.subject ?? ProblemSubject(kind: kind, name: name)
             let wasFixedPhase: Bool = {
                 if case .fixed = store.entry(for: sub).followUp.phase { return true }
                 return false
             }()
-            let wasExplicitLoad = explicitLoadFlightIDs.remove(flight.id) != nil
-            let loadsBefore = completedExplicitLoads
-            if olderServer {
+            let explicitTask = flight.tag.flatMap { explicitLoadTasks.removeValue(forKey: $0) }
+            if snap?.older ?? olderServer {
                 flight.resume(with: Net.text(404, "404 page not found"))
-                if wasExplicitLoad {
-                    await net.waitUntil { self.completedExplicitLoads > loadsBefore }
+                if let explicitTask {
+                    await explicitTask.value
                     stage.check("problem.plain404Unsupported", store.unsupported && store.entry(for: sub).loadError == nil,
                                 "A 404 without a JSON error marks an older server unsupported",
                                 expected: "unsupported true, nil error", got: "unsupported=\(store.unsupported)")
@@ -337,36 +374,52 @@ final class ProblemsArea: Area {
             }
             if missingSubject && mode == 4 {
                 flight.resume(with: Net.json(["error": "No such service."], code: 404))
-                if wasExplicitLoad {
-                    await net.waitUntil { self.completedExplicitLoads > loadsBefore }
+                if let explicitTask {
+                    await explicitTask.value
                     stage.check("problem.json404NotUnsupported", !store.unsupported && store.entry(for: sub).loadError == "No such service.",
                                 "A 404 with a JSON error is not treated as an older server",
-                                expected: "unsupported false", got: "unsupported=\(store.unsupported)")
+                                expected: "unsupported false, No such service.",
+                                got: "unsupported=\(store.unsupported), loadError=\(store.entry(for: sub).loadError ?? "nil")")
                 } else {
                     await net.pump()
                 }
                 stage.say("problem load gets 404 JSON error")
                 return
             }
-            let st = states[sub] ?? .broken
-            flight.resume(with: Net.json(detailDict(for: sub)))
-            if wasExplicitLoad {
-                await net.waitUntil { self.completedExplicitLoads > loadsBefore }
+            let st = snap?.state ?? (states[sub] ?? .broken)
+            let stale = flight.id < shownAskID[sub, default: 0]
+            flight.resume(with: Net.json(detailDict(for: sub, state: st)))
+            if let explicitTask {
+                await explicitTask.value
             } else {
                 // Polling check inside applyFix: wait until it finishes (if fine) or schedules next check
                 let beforeCount = net.flights.count
                 await net.waitUntil { !self.store.isFixing(sub) || self.net.flights.count > beforeCount }
             }
-            if wasFixedPhase && !store.isFixing(sub) && st != .fine {
-                let stillFixed: Bool = {
-                    if case .fixed = store.entry(for: sub).followUp.phase { return true }
-                    return false
-                }()
-                stage.check("problem.noticedClearsFixed", !stillFixed,
-                            "It must not say Working again once trouble comes back",
-                            expected: "not fixed", got: "still fixed")
+            // Of two that leave in the same moment, as a fix's own look and a tap can, nobody knows the first.
+            let byHand = explicitTask != nil && !store.isFixing(sub)
+            defer { shownByHand[sub] = byHand }
+            if stale, !(byHand && shownByHand[sub] == true) {
+                shownDetailState[sub] = store.entry(for: sub).detail?.state
+            } else if stale {
+                stage.check("problem.staleLoadIgnored", store.entry(for: sub).detail?.state == shownDetailState[sub],
+                            "An older problem detail answer never replaces a newer one",
+                            expected: "\(shownDetailState[sub]?.rawValue ?? "nil")",
+                            got: "\(store.entry(for: sub).detail?.state.rawValue ?? "nil")")
+            } else {
+                shownAskID[sub] = flight.id
+                shownDetailState[sub] = st
+                if wasFixedPhase && !store.isFixing(sub) && st != .fine {
+                    let stillFixed: Bool = {
+                        if case .fixed = store.entry(for: sub).followUp.phase { return true }
+                        return false
+                    }()
+                    stage.check("problem.noticedClearsFixed", !stillFixed,
+                                "It must not say Working again once trouble comes back",
+                                expected: "not fixed", got: "still fixed")
+                }
             }
-            stage.say("delivers problem \(sub.name) (\(st.rawValue))")
+            stage.say("delivers problem \(sub.name) (\(st.rawValue))\(stale ? " (stale)" : "")")
             return
         }
 

@@ -47,16 +47,21 @@ final class AIAndBackgroundArea: Area {
 
     // Truth tracking
     private var loadTasks: [Task<Void, Never>] = []
-    private var completedLoads = 0
-    private var flightServerRevision: [Int: Int] = [:]
-    private var flightAISnapshot: [Int: [String: Any]] = [:]
-    private var flightBGSnapshot: [Int: [String: Any]] = [:]
-    private var flightPoolSnapshot: [Int: [String: Any]] = [:]
-    private var latestConfirmedBGRevision = 0
-    private var latestConfirmedAIRevision = 0
-    private var latestConfirmedPoolRevision = 0
-    private var poolChangeSeq = 0
-    private var flightPoolChangeSeq: [Int: Int] = [:]
+    private var explicitLoadTasks: [String: Task<Void, Never>] = [:]
+    private var tagCounter = 0
+    private var aiSnapshots: [Int: (dict: [String: Any], provider: String, accounts: [String: Bool], confirmations: Int)] = [:]
+    private var bgSnapshots: [Int: (dict: [String: Any], older: Bool, mode: String, first: String, work: [String: Bool], confirmations: Int)] = [:]
+    private var poolSnapshots: [Int: (dict: [String: Any], older: Bool, on: Bool, changes: Int)] = [:]
+    private var aiConfirmations = 0
+    private var bgConfirmations = 0
+    private var aiShownFlightID = 0
+    private var bgShownFlightID = 0
+    private var expectedAIProvider: String? = "local"
+    private var expectedAIAccounts: [String: Bool] = ["pro": true, "trial": false, "personal": true]
+    private var expectedBGState: (mode: String, first: String, work: [String: Bool])? = (
+        "even", "", ["recaps": true, "second": true, "spoilers": true, "timeline": false]
+    )
+    private var poolChanges = 0
     private var expectedFinalBGWork: [String: Bool] = [:]
     private var expectedFinalBGMode = "even"
     private var expectedFinalBGFirst = ""
@@ -136,6 +141,7 @@ final class AIAndBackgroundArea: Area {
         self.stage = stage
         stage.begin(seed: 409)
         net.install(baseURL: "https://ai-\(stage.nextUUID().uuidString).example.com")
+        net.onRequest = { [weak self] f in self?.captureRequest(f) }
         ai = AIStore(confirmTimeout: 0, serverTimeout: 0, pollInterval: .zero)
         bg = BackgroundStore()
         pool = BookPoolStore()
@@ -148,11 +154,18 @@ final class AIAndBackgroundArea: Area {
         serverPoolOn = false
         olderServer = s.setup[0] == 1
         serverRevision = 1
-        latestConfirmedBGRevision = 1
-        latestConfirmedAIRevision = 1
-        latestConfirmedPoolRevision = 1
-        poolChangeSeq = 0
-        flightPoolChangeSeq = [:]
+        explicitLoadTasks = [:]
+        aiSnapshots = [:]
+        bgSnapshots = [:]
+        poolSnapshots = [:]
+        aiConfirmations = 0
+        bgConfirmations = 0
+        aiShownFlightID = 0
+        bgShownFlightID = 0
+        expectedAIProvider = "local"
+        expectedAIAccounts = serverAccounts
+        expectedBGState = (serverBGMode, serverBGFirst, serverBGWork)
+        poolChanges = 0
 
         net.autoRespond = { [weak self] f in
             guard let self else { return .failure(CancellationError()) }
@@ -203,6 +216,9 @@ final class AIAndBackgroundArea: Area {
         stage.check("ai.settled", ai.switching == nil && ai.turning.isEmpty,
                     "Once all answers arrive, no AI switch remains in flight",
                     expected: "idle", got: "switching=\(ai.switching ?? "nil") turning=\(ai.turning)")
+        stage.check("ai.matchesServer", ai.status?.provider == serverProvider,
+                    "Active AI provider matches the server once settled",
+                    expected: serverProvider, got: ai.status?.provider ?? "nil")
         stage.check("bg.settled", !bg.changingMode && !bg.changingFirst && !(bg.work?.work.contains { bg.isChanging($0) } ?? false),
                     "Once all answers arrive, no background switch remains in flight",
                     expected: "idle", got: "still changing")
@@ -232,8 +248,27 @@ final class AIAndBackgroundArea: Area {
         }
     }
 
+    private func captureRequest(_ f: Flight) {
+        guard f.method == "GET" else { return }
+        if f.path == "/api/v1/ai" {
+            aiSnapshots[f.id] = (aiDict(), serverProvider, serverAccounts, aiConfirmations)
+        } else if f.path == "/api/v1/ai/background" {
+            bgSnapshots[f.id] = (bgDict(), olderServer, serverBGMode, serverBGFirst, serverBGWork, bgConfirmations)
+        } else if f.path == "/api/v1/bookpool" {
+            poolSnapshots[f.id] = (poolDict(), olderServer, serverPoolOn, poolChanges)
+        }
+    }
+
     private func autoReply(_ f: Flight) -> NetResult {
         if f.path == "/api/v1/ai" {
+            if f.method == "GET", let snap = aiSnapshots[f.id] {
+                if snap.confirmations == aiConfirmations, f.id > aiShownFlightID {
+                    aiShownFlightID = f.id
+                    expectedAIProvider = snap.provider
+                    expectedAIAccounts = snap.accounts
+                }
+                return Net.json(snap.dict)
+            }
             return Net.json(aiDict())
         }
         if f.method == "POST", f.path == "/api/v1/ai/provider" {
@@ -241,7 +276,9 @@ final class AIAndBackgroundArea: Area {
             if p == "claude" { return Net.json(["error": "the test question timed out"], code: 409) }
             serverProvider = p
             serverRevision += 1
-            latestConfirmedAIRevision = serverRevision
+            aiConfirmations += 1
+            expectedAIProvider = serverProvider
+            expectedAIAccounts = serverAccounts
             return Net.json(aiDict())
         }
         if f.method == "POST", f.path == "/api/v1/ai/account" {
@@ -249,27 +286,47 @@ final class AIAndBackgroundArea: Area {
             if acc == "pro" { return Net.json(["error": "Couldn't save the switch."], code: 500) }
             serverAccounts[acc] = f.body["on"] as? Bool ?? true
             serverRevision += 1
-            latestConfirmedAIRevision = serverRevision
+            aiConfirmations += 1
+            expectedAIProvider = serverProvider
+            expectedAIAccounts = serverAccounts
             return Net.json(aiDict())
         }
         if f.path == "/api/v1/ai/background" {
-            if olderServer { return Net.text(404, "404 page not found") }
+            if f.method == "GET", let snap = bgSnapshots[f.id] {
+                if snap.older {
+                    expectedBGState = nil
+                    return Net.text(404, "404 page not found")
+                }
+                if snap.confirmations == bgConfirmations, f.id > bgShownFlightID {
+                    bgShownFlightID = f.id
+                    expectedBGState = (snap.mode, snap.first, snap.work)
+                }
+                return Net.json(snap.dict)
+            }
+            if olderServer {
+                expectedBGState = nil
+                return Net.text(404, "404 page not found")
+            }
             if f.method == "POST" {
                 if f.body["work"] as? String == "timeline" {
                     return Net.json(["error": "the book server is not answering"], code: 502)
                 }
                 applyBGChange(f.body)
                 serverRevision += 1
-                latestConfirmedBGRevision = serverRevision
+                bgConfirmations += 1
+                expectedBGState = (serverBGMode, serverBGFirst, serverBGWork)
             }
             return Net.json(bgDict())
         }
         if f.path == "/api/v1/bookpool" {
+            if f.method == "GET", let snap = poolSnapshots[f.id] {
+                if snap.older { return Net.text(404, "404 page not found") }
+                return Net.json(snap.dict)
+            }
             if olderServer { return Net.text(404, "404 page not found") }
             if f.method == "POST", let on = f.body["on"] as? Bool {
                 serverPoolOn = on
                 serverRevision += 1
-                latestConfirmedPoolRevision = serverRevision
             }
             return Net.json(poolDict())
         }
@@ -285,30 +342,22 @@ final class AIAndBackgroundArea: Area {
     private func perform(_ s: Step) async {
         switch Do(rawValue: s.op) {
         case .loadAll:
-            let snapRev = serverRevision
-            let aiSnap = aiDict()
-            let bgSnap = bgDict()
-            let poolSnap = poolDict()
-            let beforeFlights = net.flights.count
-            let targetPath = s.a % 3 == 0 ? "/api/v1/ai" : (s.a % 3 == 1 ? "/api/v1/ai/background" : "/api/v1/bookpool")
-            let t = Task { @MainActor in
-                switch s.a % 3 {
-                case 0: _ = await ai.load()
-                case 1: _ = await bg.load()
-                default: _ = await pool.load()
+            tagCounter += 1
+            let tag = "aibg-\(tagCounter)"
+            let choice = s.a % 3
+            let t = Net.$requestTag.withValue(tag) {
+                Task { @MainActor in
+                    switch choice {
+                    case 0: _ = await ai.load()
+                    case 1: _ = await bg.load()
+                    default: _ = await pool.load()
+                    }
                 }
-                self.completedLoads += 1
             }
+            explicitLoadTasks[tag] = t
             loadTasks.append(t)
-            await net.waitUntil { self.net.flights.count > beforeFlights && self.net.flights.contains { $0.path == targetPath } }
-            for f in net.flights.dropFirst(beforeFlights) {
-                flightServerRevision[f.id] = snapRev
-                flightAISnapshot[f.id] = aiSnap
-                flightBGSnapshot[f.id] = bgSnap
-                flightPoolSnapshot[f.id] = poolSnap
-                flightPoolChangeSeq[f.id] = poolChangeSeq
-            }
-            stage.say("starts reload of \(s.a % 3 == 0 ? "AI" : s.a % 3 == 1 ? "background" : "book pool")")
+            await net.waitUntil { self.net.flights.contains { $0.tag == tag } }
+            stage.say("starts reload of \(choice == 0 ? "AI" : choice == 1 ? "background" : "book pool")")
 
         case .switchProvider:
             guard let choices = ai.status?.choices else { return }
@@ -373,7 +422,7 @@ final class AIAndBackgroundArea: Area {
         case .togglePool:
             guard !olderServer, !pool.isChanging, pool.pool != nil else { return }
             let target = !pool.isOn
-            poolChangeSeq += 1
+            poolChanges += 1
             pool.turn(on: target)
             await net.waitUntil { self.net.flights.contains { $0.method == "POST" && $0.path == "/api/v1/bookpool" } }
             stage.check("pool.optimisticImmediate", pool.isOn == target,
@@ -397,30 +446,32 @@ final class AIAndBackgroundArea: Area {
         guard let flight = pickLast ? net.takeLast() : net.takeFirst() else { return }
 
         if flight.method == "GET", flight.path == "/api/v1/ai" {
-            let snapRev = flightServerRevision[flight.id]
-            let stale = snapRev.map { $0 < latestConfirmedAIRevision } ?? false
-            let beforeProvider = ai.status?.provider
-            let loadsBefore = completedLoads
+            let snap = aiSnapshots[flight.id]
+            let stale = (snap.map { $0.confirmations < aiConfirmations } ?? false) || flight.id < aiShownFlightID
+            let explicitTask = flight.tag.flatMap { explicitLoadTasks.removeValue(forKey: $0) }
             if mode == 3 {
                 flight.resume(with: .failure(APIError.transport("The request timed out.", .timedOut)))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
-                }
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
                 stage.say("AI load times out")
             } else {
-                let payload = flightAISnapshot[flight.id] ?? aiDict()
+                let payload = snap?.dict ?? aiDict()
                 flight.resume(with: Net.json(payload))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
-                }
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
                 if stale {
-                    stage.check("ai.staleLoadIgnored", ai.status?.provider == beforeProvider,
-                                "An AI reload started before a confirmed switch never overwrites the newer provider",
-                                expected: beforeProvider ?? "nil", got: ai.status?.provider ?? "nil")
+                    let gemini = ai.status?.choices.first(where: { $0.id == "gemini" })
+                    let proOn = gemini?.severalAccounts.first(where: { $0.key == "pro" })?.isOn
+                    let trialOn = gemini?.severalAccounts.first(where: { $0.key == "trial" })?.isOn
+                    stage.check("ai.staleLoadIgnored",
+                                ai.status?.provider == expectedAIProvider
+                                    && proOn == expectedAIAccounts["pro"]
+                                    && trialOn == expectedAIAccounts["trial"],
+                                "An AI reload asked before a newer answer never overwrites the newer state",
+                                expected: "\(expectedAIProvider ?? "nil")",
+                                got: "\(ai.status?.provider ?? "nil")")
+                } else {
+                    aiShownFlightID = flight.id
+                    expectedAIProvider = snap?.provider ?? serverProvider
+                    expectedAIAccounts = snap?.accounts ?? serverAccounts
                 }
                 stage.say("delivers AI status\(stale ? " (stale)" : "")")
             }
@@ -447,7 +498,9 @@ final class AIAndBackgroundArea: Area {
             } else {
                 serverProvider = p
                 serverRevision += 1
-                latestConfirmedAIRevision = serverRevision
+                aiConfirmations += 1
+                expectedAIProvider = serverProvider
+                expectedAIAccounts = serverAccounts
                 flight.resume(with: Net.json(aiDict()))
                 await net.waitUntil { self.ai.switching == nil }
                 stage.check("ai.switchedProvider", ai.status?.provider == p && ai.refusals.isEmpty,
@@ -475,10 +528,18 @@ final class AIAndBackgroundArea: Area {
                                 expected: "gemini/\(acc)", got: "\(ai.accountRefusals.keys.sorted())")
                 }
                 stage.say("AI account \(acc) refused")
+            } else if mode == 2 {
+                serverAccounts[acc] = on
+                serverRevision += 1
+                flight.resume(with: .failure(APIError.transport("The connection dropped.", .networkConnectionLost)))
+                await settleNewFollowUps(excluding: existingIDs, until: { self.ai.turning.isEmpty })
+                stage.say("AI account \(acc) answer lost (reconciled)")
             } else {
                 serverAccounts[acc] = on
                 serverRevision += 1
-                latestConfirmedAIRevision = serverRevision
+                aiConfirmations += 1
+                expectedAIProvider = serverProvider
+                expectedAIAccounts = serverAccounts
                 flight.resume(with: Net.json(aiDict()))
                 await net.waitUntil { self.ai.turning.isEmpty }
                 stage.say("AI account \(acc) confirmed \(on)")
@@ -487,41 +548,43 @@ final class AIAndBackgroundArea: Area {
         }
 
         if flight.method == "GET", flight.path == "/api/v1/ai/background" {
-            let snapRev = flightServerRevision[flight.id]
-            let stale = snapRev.map { $0 < latestConfirmedBGRevision } ?? false
-            let beforeMode = bg.work?.mode
-            let loadsBefore = completedLoads
-            if olderServer {
+            let snap = bgSnapshots[flight.id]
+            let isOlder = snap?.older ?? olderServer
+            let stale = (snap.map { $0.confirmations < bgConfirmations } ?? false) || flight.id < bgShownFlightID
+            let explicitTask = flight.tag.flatMap { explicitLoadTasks.removeValue(forKey: $0) }
+            if isOlder {
                 flight.resume(with: Net.text(404, "404 page not found"))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
+                expectedBGState = nil
+                if olderServer, (snap?.confirmations ?? bgConfirmations) == bgConfirmations {
+                    stage.check("bg.olderServer", bg.unsupported && bg.work == nil && bg.loadError == nil,
+                                "An older server shows no background work and no error",
+                                expected: "unsupported, nil work, nil error", got: "unsupported=\(bg.unsupported)")
                 }
-                stage.check("bg.olderServer", bg.unsupported && bg.work == nil && bg.loadError == nil,
-                            "An older server shows no background work and no error",
-                            expected: "unsupported, nil work, nil error", got: "unsupported=\(bg.unsupported)")
                 stage.say("background load gets 404 from older server")
             } else if mode == 3 {
                 flight.resume(with: .failure(APIError.transport("The request timed out.", .timedOut)))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
-                }
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
                 stage.say("background load times out")
             } else {
-                let payload = flightBGSnapshot[flight.id] ?? bgDict()
+                let payload = snap?.dict ?? bgDict()
                 flight.resume(with: Net.json(payload))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
-                }
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
                 if stale {
-                    stage.check("bg.staleLoadIgnored", bg.work?.mode == beforeMode,
-                                "A background reload started before a confirmed change never overwrites the newer state",
-                                expected: beforeMode ?? "nil", got: bg.work?.mode ?? "nil")
+                    if let expected = expectedBGState, let got = bg.work {
+                        let workMatches = got.work.allSatisfy { $0.on == (expected.work[$0.id] ?? $0.on) }
+                        stage.check("bg.staleLoadIgnored",
+                                    got.mode == expected.mode && got.first == expected.first && workMatches,
+                                    "A background reload asked before a newer answer never overwrites the newer state",
+                                    expected: "\(expected.mode)/\(expected.first)", got: "\(got.mode)/\(got.first)")
+                    }
+                } else {
+                    bgShownFlightID = flight.id
+                    expectedBGState = (
+                        snap?.mode ?? serverBGMode,
+                        snap?.first ?? serverBGFirst,
+                        snap?.work ?? serverBGWork
+                    )
                 }
                 stage.say("delivers background work\(stale ? " (stale)" : "")")
             }
@@ -556,7 +619,6 @@ final class AIAndBackgroundArea: Area {
                 // Lost answer after server applied the change!
                 applyBGChange(flight.body)
                 serverRevision += 1
-                latestConfirmedBGRevision = serverRevision
                 flight.resume(with: .failure(APIError.transport("The connection was lost.", .networkConnectionLost)))
                 await settleNewFollowUps(excluding: existingIDs, until: bgSettled)
                 stage.check("bg.lostAnswerReconciles", bg.unsure.isEmpty,
@@ -566,9 +628,9 @@ final class AIAndBackgroundArea: Area {
             } else {
                 applyBGChange(flight.body)
                 serverRevision += 1
-                latestConfirmedBGRevision = serverRevision
-                let payload = flightBGSnapshot[flight.id] ?? bgDict()
-                flight.resume(with: Net.json(payload))
+                bgConfirmations += 1
+                expectedBGState = (serverBGMode, serverBGFirst, serverBGWork)
+                flight.resume(with: Net.json(bgDict()))
                 await net.waitUntil { bgSettled() }
                 stage.say("background change confirmed")
             }
@@ -576,32 +638,24 @@ final class AIAndBackgroundArea: Area {
         }
 
         if flight.method == "GET", flight.path == "/api/v1/bookpool" {
-            let snapRev = flightServerRevision[flight.id]
-            let stale = (snapRev.map { $0 < latestConfirmedPoolRevision } ?? false)
-                || (flightPoolChangeSeq[flight.id].map { $0 < poolChangeSeq } ?? false)
+            let snap = poolSnapshots[flight.id]
+            let isOlder = snap?.older ?? olderServer
+            let stale = snap.map { $0.changes < poolChanges } ?? false
             let beforePool = pool.pool
-            let loadsBefore = completedLoads
-            if olderServer {
+            let explicitTask = flight.tag.flatMap { explicitLoadTasks.removeValue(forKey: $0) }
+            if isOlder {
                 flight.resume(with: Net.text(404, "404 page not found"))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
-                }
-                if !stale && !pool.isChanging {
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
+                if olderServer, !stale, !pool.isChanging {
                     stage.check("pool.olderServer", pool.pool == nil,
                                 "An older server has no book pool row",
                                 expected: "nil", got: "present")
                 }
                 stage.say("book pool load gets 404 from older server")
             } else {
-                let payload = flightPoolSnapshot[flight.id] ?? poolDict()
+                let payload = snap?.dict ?? poolDict()
                 flight.resume(with: Net.json(payload))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
-                }
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
                 if stale {
                     stage.check("pool.staleLoadIgnored", pool.pool == beforePool,
                                 "A book pool reload started before a confirmed change never overwrites the newer state",
@@ -616,12 +670,14 @@ final class AIAndBackgroundArea: Area {
             let existingIDs = Set(net.flights.map(\.id))
             if olderServer {
                 flight.resume(with: Net.text(404, "404 page not found"))
-                await net.waitUntil { !self.pool.isChanging }
+                await settleNewFollowUps(excluding: existingIDs, until: { !self.pool.isChanging })
+                if !pool.isChanging { poolChanges += 1 }
                 return
             }
             if mode == 1 {
                 flight.resume(with: Net.json(["error": "the collecting machine is not answering"], code: 502))
                 await settleNewFollowUps(excluding: existingIDs, until: { !self.pool.isChanging })
+                if !pool.isChanging { poolChanges += 1 }
                 stage.check("pool.refusedReverts", pool.isOn == serverPoolOn && pool.refusal != nil,
                             "A refused book pool switch goes back and says why",
                             expected: "\(serverPoolOn) with refusal", got: "isOn=\(pool.isOn)")
@@ -629,9 +685,9 @@ final class AIAndBackgroundArea: Area {
             } else if mode == 2 {
                 if let on = flight.body["on"] as? Bool { serverPoolOn = on }
                 serverRevision += 1
-                latestConfirmedPoolRevision = serverRevision
                 flight.resume(with: .failure(APIError.transport("The request timed out.", .timedOut)))
                 await settleNewFollowUps(excluding: existingIDs, until: { !self.pool.isChanging })
+                if !pool.isChanging { poolChanges += 1 }
                 stage.check("pool.lostAnswerReconciles", pool.isOn == serverPoolOn && pool.refusal == nil,
                             "When a lost book pool switch actually succeeded, reloading clears the refusal",
                             expected: "\(serverPoolOn), nil refusal", got: "isOn=\(pool.isOn) refusal=\(pool.refusal ?? "nil")")
@@ -639,9 +695,9 @@ final class AIAndBackgroundArea: Area {
             } else {
                 if let on = flight.body["on"] as? Bool { serverPoolOn = on }
                 serverRevision += 1
-                latestConfirmedPoolRevision = serverRevision
                 flight.resume(with: Net.json(poolDict()))
                 await net.waitUntil { !self.pool.isChanging }
+                if !pool.isChanging { poolChanges += 1 }
                 stage.say("book pool confirmed \(serverPoolOn)")
             }
             return

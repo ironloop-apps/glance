@@ -63,12 +63,14 @@ final class CheckupArea: Area {
     private var serverNotify = true
     private var serverFindings: [ServerFinding] = []
     private var olderServer = false
-    private var serverRevision = 0
-    private var latestConfirmedRevision = 0
     private var foundAtSeq = 0
-    private var flightServerRevision: [Int: Int] = [:]
+    private var checkupConfirmations = 0
+    private var checkupShownFlightID = 0
+    private var expectedCheckup: (mode: String, notify: Bool, findings: [(id: String, state: String, foundAt: Date)])?
+    private var checkupSnapshots: [Int: (dict: [String: Any], older: Bool, mode: String, notify: Bool, findings: [ServerFinding], confirmations: Int)] = [:]
+    private var explicitLoadTasks: [String: Task<Void, Never>] = [:]
+    private var tagCounter = 0
     private var loadTasks: [Task<Void, Never>] = []
-    private var completedLoads = 0
     private var seenMarks: Set<String> = []
     private var hasMarkedSeen = false
 
@@ -108,12 +110,16 @@ final class CheckupArea: Area {
         self.stage = stage
         stage.begin(seed: 511)
         net.install(baseURL: "https://checkup-\(stage.nextUUID().uuidString).example.com")
+        net.onRequest = { [weak self] f in self?.captureRequest(f) }
         store = CheckupStore()
         olderServer = s.setup[0] == 1
         serverMode = "even"
         serverNotify = true
-        serverRevision = 1
-        latestConfirmedRevision = 1
+        checkupConfirmations = 0
+        checkupShownFlightID = 0
+        expectedCheckup = nil
+        checkupSnapshots = [:]
+        explicitLoadTasks = [:]
         foundAtSeq = 0
         seenMarks = []
         hasMarkedSeen = false
@@ -148,10 +154,11 @@ final class CheckupArea: Area {
         for f in net.takeAll() {
             f.resume(with: autoReply(f))
         }
-        for _ in 0..<25 {
+        for _ in 0..<40 {
             await net.pump(rounds: 4)
+            let ids = Set(["s1", "f2", "f3", "f4"]).union(store.checkup?.findings.map(\.id) ?? [])
             let anyChanging = store.isChanging(CheckupStore.modeKey) || store.isChanging(CheckupStore.notifyKey)
-                || (store.checkup?.findings.contains { store.isChanging($0.id) } ?? false)
+                || ids.contains { store.isChanging($0) }
             if !anyChanging && net.flights.isEmpty { break }
         }
         for t in loadTasks { await t.value }
@@ -177,14 +184,61 @@ final class CheckupArea: Area {
                             "No finding stays pending once all answers arrive",
                             expected: "not changing \(f.id)", got: "still changing")
             }
+            stage.check("checkup.findingsMatchServer",
+                        checkup.findings.map { "\($0.id):\($0.state)" } == serverFindings.map { "\($0.id):\($0.state)" },
+                        "Check-up findings match the server once settled",
+                        expected: "\(serverFindings.map { "\($0.id):\($0.state)" })",
+                        got: "\(checkup.findings.map { "\($0.id):\($0.state)" })")
+            for (id, reason) in store.refusals where id != CheckupStore.modeKey && id != CheckupStore.notifyKey {
+                let stillDecidable = serverFindings.first(where: { $0.id == id }).map {
+                    [CheckupStore.new, CheckupStore.wanted, CheckupStore.notWanted].contains($0.state)
+                } ?? false
+                stage.check("checkup.listChangeClearsRefusal", stillDecidable,
+                            "When a finding changes to closed or disappears, its old refusal clears",
+                            expected: "nil refusal for \(id)", got: reason)
+            }
+            if hasMarkedSeen {
+                for sf in serverFindings where sf.state == CheckupStore.new {
+                    let mark = "\(sf.id) \(Int(sf.foundAt.timeIntervalSince1970))"
+                    if !seenMarks.contains(mark) {
+                        stage.check("checkup.unseenTracksNewAndRefound", store.unseen.contains(where: { $0.id == sf.id }),
+                                    "New or re-found check-up findings stay unseen until marked seen",
+                                    expected: "\(sf.id) in unseen", got: "missing from unseen")
+                    }
+                }
+            }
         }
     }
 
+    private func captureRequest(_ f: Flight) {
+        guard f.method == "GET", f.path == "/api/v1/checkup" else { return }
+        checkupSnapshots[f.id] = (checkupDict(), olderServer, serverMode, serverNotify, serverFindings, checkupConfirmations)
+    }
+
     private func autoReply(_ f: Flight) -> NetResult {
-        if olderServer { return Net.text(404, "404 page not found") }
         if f.method == "GET", f.path == "/api/v1/checkup" {
+            if let snap = checkupSnapshots[f.id] {
+                if snap.older {
+                    expectedCheckup = nil
+                    return Net.text(404, "404 page not found")
+                }
+                if snap.confirmations == checkupConfirmations, f.id > checkupShownFlightID {
+                    checkupShownFlightID = f.id
+                    expectedCheckup = (snap.mode, snap.notify, snap.findings.map { ($0.id, $0.state, $0.foundAt) })
+                    if hasMarkedSeen {
+                        let currentMarks = Set(snap.findings.map { "\($0.id) \(Int($0.foundAt.timeIntervalSince1970))" })
+                        seenMarks = seenMarks.intersection(currentMarks)
+                    }
+                }
+                return Net.json(snap.dict)
+            }
+            if olderServer {
+                expectedCheckup = nil
+                return Net.text(404, "404 page not found")
+            }
             return Net.json(checkupDict())
         }
+        if olderServer { return Net.text(404, "404 page not found") }
         if f.method == "GET", f.path.hasPrefix("/api/v1/checkup/") {
             let id = String(f.path.dropFirst("/api/v1/checkup/".count))
             if serverFindings.contains(where: { $0.id == id }) {
@@ -197,8 +251,8 @@ final class CheckupArea: Area {
                 return Net.json(["error": "The list could not be saved."], code: 502)
             }
             applyServerChange(f.body)
-            serverRevision += 1
-            latestConfirmedRevision = serverRevision
+            checkupConfirmations += 1
+            expectedCheckup = (serverMode, serverNotify, serverFindings.map { ($0.id, $0.state, $0.foundAt) })
             return Net.json(checkupDict())
         }
         return Net.text(404, "not here")
@@ -217,17 +271,16 @@ final class CheckupArea: Area {
     private func perform(_ s: Step) async {
         switch Do(rawValue: s.op) {
         case .load:
-            let snapRev = serverRevision
-            let beforeFlights = net.flights.count
-            let t = Task { @MainActor in
-                _ = await store.load()
-                self.completedLoads += 1
+            tagCounter += 1
+            let tag = "chk-\(tagCounter)"
+            let t = Net.$requestTag.withValue(tag) {
+                Task { @MainActor in
+                    _ = await store.load()
+                }
             }
+            explicitLoadTasks[tag] = t
             loadTasks.append(t)
-            await net.waitUntil { self.net.flights.count > beforeFlights && self.net.flights.contains { $0.path == "/api/v1/checkup" } }
-            for f in net.flights.dropFirst(beforeFlights) {
-                flightServerRevision[f.id] = snapRev
-            }
+            await net.waitUntil { self.net.flights.contains { $0.tag == tag } }
             stage.say("reloads check-up list")
 
         case .decide:
@@ -373,65 +426,47 @@ final class CheckupArea: Area {
         guard let flight = pickLast ? net.takeLast() : net.takeFirst() else { return }
 
         if flight.method == "GET", flight.path == "/api/v1/checkup" {
-            let snapRev = flightServerRevision[flight.id]
-            let stale = snapRev.map { $0 < latestConfirmedRevision } ?? false
-            let beforeMode = store.checkup?.mode
-            let refusedBefore = Set(store.refusals.keys)
-            let loadsBefore = completedLoads
-            if olderServer {
+            let snap = checkupSnapshots[flight.id]
+            let isOlder = snap?.older ?? olderServer
+            let stale = (snap.map { $0.confirmations < checkupConfirmations } ?? false) || flight.id < checkupShownFlightID
+            let explicitTask = flight.tag.flatMap { explicitLoadTasks.removeValue(forKey: $0) }
+            if isOlder {
                 flight.resume(with: Net.text(404, "404 page not found"))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
+                expectedCheckup = nil
+                if olderServer, (snap?.confirmations ?? checkupConfirmations) == checkupConfirmations {
+                    stage.check("checkup.olderServer", store.unsupported && store.checkup == nil && store.unseen.isEmpty,
+                                "An older server marks check-up unsupported with no findings",
+                                expected: "unsupported, nil checkup, 0 unseen", got: "unsupported=\(store.unsupported)")
                 }
-                stage.check("checkup.olderServer", store.unsupported && store.checkup == nil && store.unseen.isEmpty,
-                            "An older server marks check-up unsupported with no findings",
-                            expected: "unsupported, nil checkup, 0 unseen", got: "unsupported=\(store.unsupported)")
                 stage.say("check-up load gets 404 from older server")
             } else if mode == 3 {
                 flight.resume(with: .failure(APIError.transport("The request timed out.", .timedOut)))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
-                }
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
                 stage.say("check-up load times out")
             } else {
-                flight.resume(with: Net.json(checkupDict()))
-                if snapRev != nil {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
-                } else {
-                    await net.pump()
-                }
+                flight.resume(with: Net.json(snap?.dict ?? checkupDict()))
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
                 if stale {
-                    stage.check("checkup.staleLoadIgnored", store.checkup?.mode == beforeMode,
-                                "A check-up reload started before a confirmed change never overwrites the newer state",
-                                expected: beforeMode ?? "nil", got: store.checkup?.mode ?? "nil")
-                } else {
-                    // List changed underneath: any previously refused finding that is now done/gone/removed must clear its refusal
-                    for id in refusedBefore where id != CheckupStore.modeKey && id != CheckupStore.notifyKey && !store.isChanging(id) {
-                        let stillDecidable = serverFindings.first(where: { $0.id == id }).map {
-                            [CheckupStore.new, CheckupStore.wanted, CheckupStore.notWanted].contains($0.state)
-                        } ?? false
-                        if !stillDecidable {
-                            stage.check("checkup.listChangeClearsRefusal", store.refusals[id] == nil,
-                                        "When a finding changes to closed or disappears, its old refusal clears",
-                                        expected: "nil refusal for \(id)", got: store.refusals[id] ?? "nil")
-                        }
+                    if let expected = expectedCheckup, let got = store.checkup {
+                        let gotSummary = got.findings.map { "\($0.id):\($0.state):\(Int($0.foundAt.timeIntervalSince1970))" }
+                        let expSummary = expected.findings.map { "\($0.id):\($0.state):\(Int($0.foundAt.timeIntervalSince1970))" }
+                        stage.check("checkup.staleLoadIgnored",
+                                    got.mode == expected.mode && got.notify == expected.notify && gotSummary == expSummary,
+                                    "A check-up reload asked before a newer answer never overwrites the newer state",
+                                    expected: "\(expected.mode)/\(expected.notify)/\(expSummary.count)",
+                                    got: "\(got.mode)/\(got.notify)/\(gotSummary.count)")
                     }
-                    // Unseen tracking: any "new" finding on server whose mark was not seen must be in unseen
+                } else {
+                    checkupShownFlightID = flight.id
+                    let snapFindings = snap?.findings ?? serverFindings
+                    expectedCheckup = (
+                        snap?.mode ?? serverMode,
+                        snap?.notify ?? serverNotify,
+                        snapFindings.map { ($0.id, $0.state, $0.foundAt) }
+                    )
                     if hasMarkedSeen {
-                        for sf in serverFindings where sf.state == CheckupStore.new {
-                            let mark = "\(sf.id) \(Int(sf.foundAt.timeIntervalSince1970))"
-                            if !seenMarks.contains(mark) {
-                                stage.check("checkup.unseenTracksNewAndRefound", store.unseen.contains(where: { $0.id == sf.id }),
-                                            "New or re-found check-up findings stay unseen until marked seen",
-                                            expected: "\(sf.id) in unseen", got: "missing from unseen")
-                            }
-                        }
-                        // Update seenMarks if reconcileSeen dropped removed ones
-                        let currentMarks = Set(serverFindings.map { "\($0.id) \(Int($0.foundAt.timeIntervalSince1970))" })
+                        let currentMarks = Set(snapFindings.map { "\($0.id) \(Int($0.foundAt.timeIntervalSince1970))" })
                         seenMarks = seenMarks.intersection(currentMarks)
                     }
                 }
@@ -489,8 +524,6 @@ final class CheckupArea: Area {
                 let wasDecidable = fid.flatMap { id in serverFindings.first(where: { $0.id == id }) }
                     .map { [CheckupStore.new, CheckupStore.wanted, CheckupStore.notWanted].contains($0.state) } ?? false
                 applyServerChange(flight.body)
-                serverRevision += 1
-                latestConfirmedRevision = serverRevision
                 flight.resume(with: .failure(APIError.transport("The request timed out.", .timedOut)))
                 await settleNewFollowUps(excluding: existingIDs, until: checkupSettled)
                 if let fid, wasDecidable {
@@ -501,8 +534,8 @@ final class CheckupArea: Area {
                 stage.say("check-up decision answer lost (reconciled)")
             } else {
                 applyServerChange(flight.body)
-                serverRevision += 1
-                latestConfirmedRevision = serverRevision
+                checkupConfirmations += 1
+                expectedCheckup = (serverMode, serverNotify, serverFindings.map { ($0.id, $0.state, $0.foundAt) })
                 flight.resume(with: Net.json(checkupDict()))
                 await net.waitUntil { checkupSettled() }
                 stage.say("check-up change confirmed")

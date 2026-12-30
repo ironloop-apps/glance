@@ -30,6 +30,7 @@ final class ServicesAndHomeArea: Area {
     private struct ServerState {
         var host: String
         var degradedService = true
+        var historySeq = 0
         var monitorDown = true
         var monitorPending = false
         var monitorMaintenance = false
@@ -57,8 +58,14 @@ final class ServicesAndHomeArea: Area {
     private var sessionTasks: [Task<Void, Never>] = []
     private var oldStores: [(host: String, services: ServicesStore, history: HistoryStore, actions: ActionsStore)] = []
     private var serverMisses = 0
-    private var completedLoads = 0
-    private var explicitServiceFlightIDs: Set<Int> = []
+    private var tagCounter = 0
+    private var explicitLoadTasks: [String: Task<Void, Never>] = [:]
+    private var servicesSnapshots: [Int: (dict: [String: Any], degraded: Bool)] = [:]
+    private var historySnapshots: [Int: (dict: [String: Any], seq: Int, degraded: Bool)] = [:]
+    private var servicesShownFlightID = 0
+    private var expectedServicesDegraded: Bool?
+    private var historyShownFlightID = 0
+    private var expectedHistoryVersion: (seq: Int, degraded: Bool)?
 
     init() {}
 
@@ -95,9 +102,16 @@ final class ServicesAndHomeArea: Area {
     }
 
     private func historyDict(for host: String) -> [String: Any] {
-        [
+        let st = servers[host] ?? ServerState(host: host)
+        return [
             "events": [
-                ["at": Net.stamp(stage.serverNow.addingTimeInterval(-600)), "kind": "service", "name": "event-\(host)", "from": "fine", "to": "broken"]
+                [
+                    "at": Net.stamp(stage.serverNow.addingTimeInterval(-600)),
+                    "kind": "service",
+                    "name": "event-\(host)",
+                    "from": "seq-\(st.historySeq)",
+                    "to": st.degradedService ? "broken" : "fine",
+                ]
             ]
         ]
     }
@@ -108,12 +122,20 @@ final class ServicesAndHomeArea: Area {
         serverCounter = 1
         currentHost = "srv1.example.com"
         net.install(baseURL: "https://\(currentHost)", apiKey: "k1")
+        net.onRequest = { [weak self] f in self?.captureRequest(f) }
         var initState = ServerState(host: currentHost)
         initState.degradedService = s.setup[0] == 0
         initState.monitorDown = s.setup[0] == 0
         servers = [currentHost: initState]
         oldStores = []
         serverMisses = 0
+        explicitLoadTasks = [:]
+        servicesSnapshots = [:]
+        historySnapshots = [:]
+        servicesShownFlightID = 0
+        expectedServicesDegraded = nil
+        historyShownFlightID = 0
+        expectedHistoryVersion = nil
 
         services = ServicesStore(server: AppSettings.shared.connection)
         history = HistoryStore(server: AppSettings.shared.connection)
@@ -152,6 +174,9 @@ final class ServicesAndHomeArea: Area {
         }
         for t in sessionTasks { await t.value }
         sessionTasks.removeAll()
+        await services.load()
+        await history.load()
+        await actions.load()
         net.autoRespond = nil
     }
 
@@ -160,11 +185,56 @@ final class ServicesAndHomeArea: Area {
         stage.check("services.settled", services.restarting.isEmpty,
                     "Once all restart answers arrive, no service stays restarting",
                     expected: "empty restarting", got: "\(services.restarting)")
+        stage.check("services.settledStale", services.stale == nil,
+                    "Once a good services refresh arrives at the end, the stale warning clears",
+                    expected: "nil stale", got: services.stale ?? "nil")
+        if let st = servers[currentHost], case .loaded(let list) = services.state {
+            let gotDegraded = list.first { $0.name == "scraper" }?.health == "unhealthy"
+            stage.check("services.matchesServer", gotDegraded == st.degradedService,
+                        "Services list matches the server once settled",
+                        expected: "degraded=\(st.degradedService)", got: "degraded=\(gotDegraded)")
+            let ev = history.events.first
+            let expectedTo = st.degradedService ? "broken" : "fine"
+            stage.check("history.matchesServer",
+                        ev?.name == "event-\(currentHost)" && ev?.from == "seq-\(st.historySeq)" && ev?.to == expectedTo,
+                        "History matches the server once settled",
+                        expected: "seq-\(st.historySeq)/\(expectedTo)",
+                        got: "\(ev?.from ?? "nil")/\(ev?.to ?? "nil")")
+        }
+    }
+
+    private func captureRequest(_ f: Flight) {
+        guard f.method == "GET" else { return }
+        if f.path == "/api/v1/services" {
+            let degraded = servers[f.host]?.degradedService ?? true
+            servicesSnapshots[f.id] = (servicesDict(for: f.host), degraded)
+        } else if f.path == "/api/v1/house/history" {
+            let st = servers[f.host] ?? ServerState(host: f.host)
+            historySnapshots[f.id] = (historyDict(for: f.host), st.historySeq, st.degradedService)
+        }
     }
 
     private func autoReply(_ f: Flight) -> NetResult {
-        if f.path == "/api/v1/services" { return Net.json(servicesDict(for: f.host)) }
-        if f.path == "/api/v1/house/history" { return Net.json(historyDict(for: f.host)) }
+        if f.path == "/api/v1/services" {
+            let snap = servicesSnapshots[f.id]
+            if f.host == currentHost {
+                serverMisses = 0
+                if f.id > servicesShownFlightID {
+                    servicesShownFlightID = f.id
+                    expectedServicesDegraded = snap?.degraded ?? (servers[f.host]?.degradedService ?? true)
+                }
+            }
+            return Net.json(snap?.dict ?? servicesDict(for: f.host))
+        }
+        if f.path == "/api/v1/house/history" {
+            let snap = historySnapshots[f.id]
+            if f.host == currentHost, f.id > historyShownFlightID {
+                historyShownFlightID = f.id
+                let st = servers[f.host] ?? ServerState(host: f.host)
+                expectedHistoryVersion = (snap?.seq ?? st.historySeq, snap?.degraded ?? st.degradedService)
+            }
+            return Net.json(snap?.dict ?? historyDict(for: f.host))
+        }
         if f.path == "/api/v1/actions" { return Net.json(["actions": [["id": "act-\(f.host)", "label": "Run", "kind": "command"]]]) }
         if f.path == "/api/v1/jobs" { return Net.json(["jobs": []]) }
         if f.method == "POST", f.path.hasSuffix("/restart") {
@@ -172,6 +242,7 @@ final class ServicesAndHomeArea: Area {
             let name = parts.count > 3 ? parts[3] : "scraper"
             if name == "library" { return Net.text(502, "docker: no answer within 10s") }
             servers[f.host]?.degradedService = false
+            servers[f.host]?.historySeq += 1
             return .success((Data(), 204))
         }
         return Net.text(404, "not here")
@@ -181,26 +252,30 @@ final class ServicesAndHomeArea: Area {
         switch Do(rawValue: s.op) {
         case .loadServices:
             let svcStore = services!
-            let before = Set(net.flights.map(\.id))
-            let t = Task { @MainActor in
-                await svcStore.load()
-                self.completedLoads += 1
+            tagCounter += 1
+            let tag = "svc-\(tagCounter)"
+            let t = Net.$requestTag.withValue(tag) {
+                Task { @MainActor in
+                    await svcStore.load()
+                }
             }
+            explicitLoadTasks[tag] = t
             sessionTasks.append(t)
-            await net.waitUntil { self.net.flights.contains { !before.contains($0.id) && $0.path == "/api/v1/services" } }
-            for f in net.flights where !before.contains(f.id) && f.path == "/api/v1/services" {
-                explicitServiceFlightIDs.insert(f.id)
-            }
+            await net.waitUntil { self.net.flights.contains { $0.tag == tag } }
             stage.say("refreshes services on \(currentHost)")
 
         case .loadHistory:
             let histStore = history!
-            let t = Task { @MainActor in
-                _ = await histStore.load()
-                self.completedLoads += 1
+            tagCounter += 1
+            let tag = "hist-\(tagCounter)"
+            let t = Net.$requestTag.withValue(tag) {
+                Task { @MainActor in
+                    _ = await histStore.load()
+                }
             }
+            explicitLoadTasks[tag] = t
             sessionTasks.append(t)
-            await net.waitUntil { self.net.flights.contains { $0.path == "/api/v1/house/history" } }
+            await net.waitUntil { self.net.flights.contains { $0.tag == tag } }
             stage.say("refreshes history on \(currentHost)")
 
         case .restartService:
@@ -243,24 +318,32 @@ final class ServicesAndHomeArea: Area {
             history = HistoryStore(server: AppSettings.shared.connection)
             actions = ActionsStore(server: AppSettings.shared.connection, recoverPolls: 1, recoverInterval: .zero, followInterval: .zero)
             serverMisses = 0
+            servicesShownFlightID = 0
+            expectedServicesDegraded = nil
+            historyShownFlightID = 0
+            expectedHistoryVersion = nil
 
             // Immediately start initial load on the new server
             let newSvc = services!
             let newHist = history!
-            let before = Set(net.flights.map(\.id))
-            let t1 = Task { @MainActor in
-                await newSvc.load()
-                self.completedLoads += 1
+            tagCounter += 1
+            let svcTag = "svc-\(tagCounter)"
+            tagCounter += 1
+            let histTag = "hist-\(tagCounter)"
+            let t1 = Net.$requestTag.withValue(svcTag) {
+                Task { @MainActor in
+                    await newSvc.load()
+                }
             }
-            let t2 = Task { @MainActor in
-                _ = await newHist.load()
-                self.completedLoads += 1
+            let t2 = Net.$requestTag.withValue(histTag) {
+                Task { @MainActor in
+                    _ = await newHist.load()
+                }
             }
+            explicitLoadTasks[svcTag] = t1
+            explicitLoadTasks[histTag] = t2
             sessionTasks.append(contentsOf: [t1, t2])
-            await net.waitUntil { self.net.flights.contains { !before.contains($0.id) && $0.host == self.currentHost && $0.path == "/api/v1/services" } }
-            for f in net.flights where !before.contains(f.id) && f.path == "/api/v1/services" {
-                explicitServiceFlightIDs.insert(f.id)
-            }
+            await net.waitUntil { self.net.flights.contains { $0.tag == svcTag } && self.net.flights.contains { $0.tag == histTag } }
             checkNoOldServerDataShown()
             stage.say("changes server address in Settings to \(currentHost)")
 
@@ -286,26 +369,22 @@ final class ServicesAndHomeArea: Area {
         let isOldServer = flight.host != currentHost
 
         if flight.path == "/api/v1/services" {
-            let isExplicit = explicitServiceFlightIDs.remove(flight.id) != nil
+            let snap = servicesSnapshots[flight.id]
+            let explicitTask = flight.tag.flatMap { explicitLoadTasks.removeValue(forKey: $0) }
             if isOldServer {
                 // Old server answer arrives late after server address was changed!
-                flight.resume(with: Net.json(servicesDict(for: flight.host)))
+                flight.resume(with: Net.json(snap?.dict ?? servicesDict(for: flight.host)))
                 await net.pump()
                 checkNoOldServerDataShown()
                 stage.say("late services answer from old \(flight.host) arrives (ignored by new server)")
                 return
             }
-            let loadsBefore = completedLoads
             if mode == 3 {
                 if case .loaded = services.state {
                     serverMisses += 1
                     flight.resume(with: .failure(APIError.transport("The request timed out.", .timedOut)))
-                    if isExplicit {
-                        await net.waitUntil { self.completedLoads > loadsBefore }
-                    } else {
-                        await net.pump()
-                    }
-                    if isExplicit {
+                    if let explicitTask { await explicitTask.value } else { await net.pump() }
+                    if explicitTask != nil {
                         if serverMisses == 1 {
                             stage.check("home.oneMissNotStale", services.stale == nil,
                                         "One missed services refresh does not mark the list stale",
@@ -319,36 +398,74 @@ final class ServicesAndHomeArea: Area {
                     stage.say("services refresh fails (\(serverMisses) miss(es))")
                 } else {
                     serverMisses = 0
-                    flight.resume(with: Net.json(servicesDict(for: flight.host)))
-                    if isExplicit {
-                        await net.waitUntil { self.completedLoads > loadsBefore }
-                    } else {
-                        await net.pump()
+                    let snapDegraded = snap?.degraded ?? (servers[flight.host]?.degradedService ?? true)
+                    flight.resume(with: Net.json(snap?.dict ?? servicesDict(for: flight.host)))
+                    if let explicitTask { await explicitTask.value } else { await net.pump() }
+                    if flight.id > servicesShownFlightID {
+                        servicesShownFlightID = flight.id
+                        expectedServicesDegraded = snapDegraded
                     }
                     stage.say("delivers initial services for \(flight.host)")
                 }
             } else {
+                let stale = flight.id < servicesShownFlightID
+                let snapDegraded = snap?.degraded ?? (servers[flight.host]?.degradedService ?? true)
                 serverMisses = 0
-                flight.resume(with: Net.json(servicesDict(for: flight.host)))
-                if isExplicit {
-                    await net.waitUntil { self.completedLoads > loadsBefore }
+                flight.resume(with: Net.json(snap?.dict ?? servicesDict(for: flight.host)))
+                if let explicitTask { await explicitTask.value } else { await net.pump() }
+                if explicitTask != nil {
                     stage.check("home.recoveryClearsStale", services.stale == nil,
                                 "A successful refresh clears any stale warning",
                                 expected: "nil stale", got: services.stale ?? "nil")
-                } else {
-                    await net.pump()
                 }
-                stage.say("delivers services for \(flight.host)")
+                if stale {
+                    if let expected = expectedServicesDegraded, case .loaded(let list) = services.state {
+                        let gotDegraded = list.first { $0.name == "scraper" }?.health == "unhealthy"
+                        stage.check("services.staleLoadIgnored", gotDegraded == expected,
+                                    "An older services answer never replaces a newer one",
+                                    expected: "degraded=\(expected)", got: "degraded=\(gotDegraded)")
+                    }
+                } else {
+                    servicesShownFlightID = flight.id
+                    expectedServicesDegraded = snapDegraded
+                }
+                stage.say("delivers services for \(flight.host)\(stale ? " (stale)" : "")")
             }
             return
         }
 
         if flight.path == "/api/v1/house/history" {
-            let loadsBefore = completedLoads
-            flight.resume(with: Net.json(historyDict(for: flight.host)))
-            await net.waitUntil { self.completedLoads > loadsBefore }
+            let snap = historySnapshots[flight.id]
+            let explicitTask = flight.tag.flatMap { explicitLoadTasks.removeValue(forKey: $0) }
+            if isOldServer {
+                flight.resume(with: Net.json(snap?.dict ?? historyDict(for: flight.host)))
+                await net.pump()
+                checkNoOldServerDataShown()
+                stage.say("late history answer from old \(flight.host) arrives")
+                return
+            }
+            let stale = flight.id < historyShownFlightID
+            let st = servers[flight.host] ?? ServerState(host: flight.host)
+            let snapSeq = snap?.seq ?? st.historySeq
+            let snapDegraded = snap?.degraded ?? st.degradedService
+            flight.resume(with: Net.json(snap?.dict ?? historyDict(for: flight.host)))
+            if let explicitTask { await explicitTask.value } else { await net.pump() }
+            if stale {
+                if let expected = expectedHistoryVersion {
+                    let ev = history.events.first
+                    let expectedTo = expected.degraded ? "broken" : "fine"
+                    stage.check("history.staleLoadIgnored",
+                                ev?.from == "seq-\(expected.seq)" && ev?.to == expectedTo,
+                                "An older history answer never replaces a newer one",
+                                expected: "seq-\(expected.seq)/\(expectedTo)",
+                                got: "\(ev?.from ?? "nil")/\(ev?.to ?? "nil")")
+                }
+            } else {
+                historyShownFlightID = flight.id
+                expectedHistoryVersion = (snapSeq, snapDegraded)
+            }
             checkNoOldServerDataShown()
-            stage.say("delivers history for \(flight.host)")
+            stage.say("delivers history for \(flight.host)\(stale ? " (stale)" : "")")
             return
         }
 
@@ -362,12 +479,10 @@ final class ServicesAndHomeArea: Area {
                 stage.say("late restart reply from old \(flight.host) arrives")
                 return
             }
+            let existingIDs = Set(net.flights.map(\.id))
             if name == "library" || mode == 1 {
                 flight.resume(with: Net.text(502, "docker: no answer within 10s"))
-                await net.waitUntil { self.net.flights.contains { $0.path == "/api/v1/services" && $0.host == self.currentHost } }
-                for f in net.takeAll() where f.host == currentHost { f.resume(with: autoReply(f)) }
-                await net.waitUntil { !self.services.restarting.contains(name) }
-                serverMisses = 0
+                await settleNewFollowUps(excluding: existingIDs, host: currentHost, until: { !self.services.restarting.contains(name) })
                 stage.check("services.restartRefusedAlert", services.lastError != nil && services.errorTitle == "Restart failed",
                             "A refused service restart sets the Restart failed alert",
                             expected: "Restart failed error", got: "\(services.errorTitle): \(services.lastError ?? "nil")")
@@ -375,10 +490,7 @@ final class ServicesAndHomeArea: Area {
             } else if mode == 2 {
                 let now = stage.serverNow
                 flight.resume(with: .failure(APIError.transport("The connection was lost.", .networkConnectionLost)))
-                await net.waitUntil { self.net.flights.contains { $0.path == "/api/v1/services" && $0.host == self.currentHost } }
-                for f in net.takeAll() where f.host == currentHost { f.resume(with: autoReply(f)) }
-                await net.waitUntil { !self.services.restarting.contains(name) }
-                serverMisses = 0
+                await settleNewFollowUps(excluding: existingIDs, host: currentHost, until: { !self.services.restarting.contains(name) })
                 // Check 90s cooldown using simulated clock (ServicesStore sets restartedAt to Date())
                 let realNow = Date()
                 stage.check("services.lostRestartCooldown",
@@ -391,11 +503,9 @@ final class ServicesAndHomeArea: Area {
                 stage.say("restart \(name) answer lost (90s cooldown)")
             } else {
                 servers[currentHost]?.degradedService = false
+                servers[currentHost]?.historySeq += 1
                 flight.resume(with: .success((Data(), 204)))
-                await net.waitUntil { self.net.flights.contains { $0.path == "/api/v1/services" && $0.host == self.currentHost } }
-                for f in net.takeAll() where f.host == currentHost { f.resume(with: autoReply(f)) }
-                await net.waitUntil { !self.services.restarting.contains(name) }
-                serverMisses = 0
+                await settleNewFollowUps(excluding: existingIDs, host: currentHost, until: { !self.services.restarting.contains(name) })
                 stage.say("restart \(name) succeeded")
             }
             return
@@ -421,8 +531,21 @@ final class ServicesAndHomeArea: Area {
         }
     }
 
+    private func settleNewFollowUps(excluding existingIDs: Set<Int>, host: String, until done: () -> Bool) async {
+        let deadline = ContinuousClock.now + .milliseconds(30)
+        while !done(), ContinuousClock.now < deadline {
+            for f in net.flights where !existingIDs.contains(f.id) && f.host == host && !f.isSettled {
+                f.resume(with: autoReply(f))
+            }
+            net.prune()
+            await Task.yield()
+            try? await Task.sleep(for: .microseconds(100))
+        }
+    }
+
     private func mutateStatus(choice: Int, on: Bool) {
         var st = servers[currentHost] ?? ServerState(host: currentHost)
+        st.historySeq += 1
         switch choice % 6 {
         case 0: st.degradedService = on
         case 1: st.monitorDown = on; st.monitorMaintenance = !on && choice > 5

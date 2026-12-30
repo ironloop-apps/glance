@@ -84,6 +84,13 @@ final class ActionsArea: Area {
     private var knownFinishedIDs: Set<String> = []
     private var unreadableIDs: Set<String> = []
     private var lostStartMeta: [String: (action: String, startedOnServer: Bool, hadOlderJob: Bool)] = [:]
+    private var expectedActionsAvail: [String: Bool] = [:]
+    private var actionsSnapshot: [Int: (actions: [[String: Any]], filterPaused: Bool)] = [:]
+    private var jobsSnapshot: [Int: [[String: Any]]] = [:]
+    private var actionsShownFlightID = 0
+    private var jobsShownFlightID = 0
+    private var expectedJobIDs: [String] = []
+    private var actionsMisses = 0
     private var initialLoadDone = false
 
     init() {}
@@ -113,7 +120,7 @@ final class ActionsArea: Area {
                 confirm: false,
                 quick: spec.quick,
                 group: spec.group,
-                destructive: false,
+                destructive: nil,
                 available: avail
             )
         }
@@ -141,8 +148,16 @@ final class ActionsArea: Area {
         self.stage = stage
         stage.begin(seed: 101)
         net.install(baseURL: "https://actions-\(stage.nextUUID().uuidString).example.com")
+        net.onRequest = { [weak self] f in self?.captureRequest(f) }
         wallAnchor = Date()
         store = ActionsStore(recoverPolls: 2, recoverInterval: .zero, followInterval: .zero)
+        actionsSnapshot = [:]
+        jobsSnapshot = [:]
+        actionsShownFlightID = 0
+        jobsShownFlightID = 0
+        expectedActionsAvail = [:]
+        expectedJobIDs = []
+        actionsMisses = 0
 
         // Old finished job well before launch
         serverJobs = [
@@ -212,7 +227,8 @@ final class ActionsArea: Area {
         }
         for t in loadTasks { await t.value }
         loadTasks.removeAll()
-        await net.pump(rounds: 6)
+        await store.load()
+        await net.pump(rounds: 4)
         for f in net.takeAll() { f.resume(with: autoReply(f)) }
         await net.pump(rounds: 4)
         net.autoRespond = nil
@@ -224,6 +240,13 @@ final class ActionsArea: Area {
                         "Once all jobs finish and answers arrive, no action remains running",
                         expected: "\(spec.id) not running", got: "still running")
         }
+        stage.check("actions.settledStale", store.stale == nil,
+                    "Once a good actions refresh arrives at the end, the stale warning clears",
+                    expected: "nil stale", got: store.stale ?? "nil")
+        stage.check("actions.matchesServer", store.actions == catalog(),
+                    "Actions list matches the server once settled",
+                    expected: "\(catalog().map { "\($0.id):\($0.isAvailable)" })",
+                    got: "\(store.actions.map { "\($0.id):\($0.isAvailable)" })")
         for id in knownFinishedIDs {
             if let job = serverJobs.first(where: { $0.id == id }), !job.missing,
                let res = store.results[job.action], res.id == id {
@@ -236,12 +259,36 @@ final class ActionsArea: Area {
         checkCatalogRules()
     }
 
+    private func captureRequest(_ f: Flight) {
+        if f.method == "GET", f.path == "/api/v1/actions" {
+            actionsSnapshot[f.id] = (catalogJSON(), filterPaused)
+        } else if f.method == "GET", f.path == "/api/v1/jobs" {
+            jobsSnapshot[f.id] = serverJobs.filter { !$0.missing }.map { $0.dict() }
+        }
+    }
+
     private func autoReply(_ f: Flight) -> NetResult {
         if f.method == "GET", f.path == "/api/v1/actions" {
-            return Net.json(["actions": catalogJSON()])
+            let snap = actionsSnapshot[f.id]
+            let list = snap?.actions ?? catalogJSON()
+            let paused = snap?.filterPaused ?? filterPaused
+            actionsMisses = 0
+            if f.id > actionsShownFlightID {
+                actionsShownFlightID = f.id
+                expectedActionsAvail = [
+                    "filter-pause-5": !paused,
+                    "filter-resume": paused,
+                ]
+            }
+            return Net.json(["actions": list])
         }
         if f.method == "GET", f.path == "/api/v1/jobs" {
-            return Net.json(["jobs": serverJobs.filter { !$0.missing }.map { $0.dict() }])
+            let jobs = jobsSnapshot[f.id] ?? serverJobs.filter { !$0.missing }.map { $0.dict() }
+            if f.id > jobsShownFlightID {
+                jobsShownFlightID = f.id
+                expectedJobIDs = jobs.compactMap { $0["id"] as? String }
+            }
+            return Net.json(["jobs": jobs])
         }
         if f.method == "GET", f.path.hasPrefix("/api/v1/jobs/") {
             let id = String(f.path.dropFirst("/api/v1/jobs/".count))
@@ -383,31 +430,73 @@ final class ActionsArea: Area {
         if flight.method == "GET", flight.path == "/api/v1/actions" {
             let loadsBefore = completedLoads
             if mode == 5 {
+                actionsMisses += 1
                 flight.resume(with: .failure(APIError.transport("The request timed out.", .timedOut)))
                 if pendingExternalLoads > 0 {
                     await net.waitUntil { self.completedLoads > loadsBefore }
                 } else {
                     await net.pump()
                 }
+                if initialLoadDone {
+                    if actionsMisses == 1 {
+                        stage.check("actions.oneMissNotStale", store.stale == nil,
+                                    "One missed actions refresh does not mark the list stale",
+                                    expected: "nil stale", got: store.stale ?? "nil")
+                    } else if actionsMisses >= 2 {
+                        stage.check("actions.twoMissesStale", store.stale != nil,
+                                    "Two consecutive missed actions refreshes show a stale warning",
+                                    expected: "non-nil stale", got: "nil")
+                    }
+                }
                 stage.say("actions refresh times out")
             } else {
                 let beforeJobs = Set(net.flights.filter { $0.path == "/api/v1/jobs" }.map(\.id))
                 let wasPauseAvail = store.actions.first { $0.id == "filter-pause-5" }?.isAvailable ?? true
                 let wasResumeAvail = store.actions.first { $0.id == "filter-resume" }?.isAvailable ?? false
-                flight.resume(with: Net.json(["actions": catalogJSON()]))
-                await net.waitUntil { self.net.flights.contains { !beforeJobs.contains($0.id) && $0.path == "/api/v1/jobs" } || self.completedLoads > loadsBefore }
-                if !wasPauseAvail, !filterPaused {
-                    stage.check("actions.reappearedClearsResult", store.results["filter-pause-5"] == nil,
-                                "When an action becomes available again, its old result is cleared",
-                                expected: "nil", got: "\(String(describing: store.results["filter-pause-5"]))")
+                let snap = actionsSnapshot[flight.id]
+                let stale = flight.id < actionsShownFlightID
+                let snapPaused = snap?.filterPaused ?? filterPaused
+                actionsMisses = 0
+                flight.resume(with: Net.json(["actions": snap?.actions ?? catalogJSON()]))
+                if stale {
+                    if pendingExternalLoads > 0 {
+                        await net.waitUntil { self.completedLoads > loadsBefore }
+                    } else {
+                        await net.pump()
+                    }
+                } else {
+                    await net.waitUntil { self.net.flights.contains { !beforeJobs.contains($0.id) && $0.path == "/api/v1/jobs" } || self.completedLoads > loadsBefore }
                 }
-                if !wasResumeAvail, filterPaused {
-                    stage.check("actions.reappearedClearsResult", store.results["filter-resume"] == nil,
-                                "When an action becomes available again, its old result is cleared",
-                                expected: "nil", got: "\(String(describing: store.results["filter-resume"]))")
+                stage.check("actions.recoveryClearsStale", store.stale == nil,
+                            "A successful actions refresh clears any stale warning",
+                            expected: "nil stale", got: store.stale ?? "nil")
+                if stale {
+                    let gotPause = store.actions.first { $0.id == "filter-pause-5" }?.isAvailable
+                    let gotResume = store.actions.first { $0.id == "filter-resume" }?.isAvailable
+                    stage.check("actions.staleLoadIgnored",
+                                gotPause == expectedActionsAvail["filter-pause-5"] && gotResume == expectedActionsAvail["filter-resume"],
+                                "An older actions answer never replaces a newer one",
+                                expected: "pause=\(String(describing: expectedActionsAvail["filter-pause-5"])) resume=\(String(describing: expectedActionsAvail["filter-resume"]))",
+                                got: "pause=\(String(describing: gotPause)) resume=\(String(describing: gotResume))")
+                } else {
+                    actionsShownFlightID = flight.id
+                    expectedActionsAvail = [
+                        "filter-pause-5": !snapPaused,
+                        "filter-resume": snapPaused,
+                    ]
+                    if !wasPauseAvail, !snapPaused {
+                        stage.check("actions.reappearedClearsResult", store.results["filter-pause-5"] == nil,
+                                    "When an action becomes available again, its old result is cleared",
+                                    expected: "nil", got: "\(String(describing: store.results["filter-pause-5"]))")
+                    }
+                    if !wasResumeAvail, snapPaused {
+                        stage.check("actions.reappearedClearsResult", store.results["filter-resume"] == nil,
+                                    "When an action becomes available again, its old result is cleared",
+                                    expected: "nil", got: "\(String(describing: store.results["filter-resume"]))")
+                    }
                 }
                 checkCatalogRules()
-                stage.say("delivers actions list")
+                stage.say("delivers actions list\(stale ? " (stale)" : "")")
             }
             return
         }
@@ -426,11 +515,21 @@ final class ActionsArea: Area {
                 // Capture runs already known finished before this refresh
                 let runningBefore = Set(Self.actionSpecs.map(\.id).filter { store.isRunning($0) })
                 let finishedBefore = store.results
-                flight.resume(with: Net.json(["jobs": serverJobs.filter { !$0.missing }.map { $0.dict() }]))
+                let snapJobs = jobsSnapshot[flight.id] ?? serverJobs.filter { !$0.missing }.map { $0.dict() }
+                let stale = flight.id < jobsShownFlightID
+                flight.resume(with: Net.json(["jobs": snapJobs]))
                 if pendingExternalLoads > 0 {
                     await net.waitUntil { self.completedLoads > loadsBefore }
                 } else {
                     await net.pump()
+                }
+                if stale {
+                    stage.check("actions.staleRecentIgnored", store.recent.map(\.id) == expectedJobIDs,
+                                "An older recent jobs list never replaces a newer one",
+                                expected: "\(expectedJobIDs)", got: "\(store.recent.map(\.id))")
+                } else {
+                    jobsShownFlightID = flight.id
+                    expectedJobIDs = snapJobs.compactMap { $0["id"] as? String }
                 }
                 for actionID in runningBefore {
                     if let done = finishedBefore[actionID], !done.isRunning {
@@ -445,7 +544,7 @@ final class ActionsArea: Area {
                 for job in serverJobs where !job.missing && job.state != "running" {
                     if store.results[job.action]?.id == job.id { knownFinishedIDs.insert(job.id) }
                 }
-                stage.say("delivers recent jobs")
+                stage.say("delivers recent jobs\(stale ? " (stale)" : "")")
             }
             return
         }
