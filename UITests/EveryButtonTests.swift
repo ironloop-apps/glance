@@ -927,6 +927,16 @@ final class EveryButtonTests: XCTestCase {
         snap("watch-detail-large")
     }
 
+    /// A little larger than usual: still no accessibility size, but nothing fits beside each other as easily.
+    func testSomewhatLargerText() {
+        for (size, name) in [("XL", "xl"), ("XXXL", "xxxl")] {
+            launch("dark", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"])
+            tab("AI")
+            see("Gemini Pro")
+            snap("ai-\(name)")
+        }
+    }
+
     func testLandscape() {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }

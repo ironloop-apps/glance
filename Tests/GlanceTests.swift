@@ -107,6 +107,16 @@ final class GlanceTests: XCTestCase {
         XCTAssertNil(store.orderRefusal)
     }
 
+    func testAheadIsShort() {
+        let now = Date(timeIntervalSince1970: 1_798_750_000)
+        func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+        let soon = now.addingTimeInterval(23 * 3600), later = now.addingTimeInterval(25 * 3600), far = now.addingTimeInterval(5 * 86_400)
+        XCTAssertEqual(DateText.ahead(soon, now: now), time(soon), "within a day the time alone says it, also past midnight")
+        for date in [later, far] {
+            XCTAssertEqual(DateText.ahead(date, now: now), "\(date.formatted(.dateTime.weekday(.abbreviated))) \(time(date))")
+        }
+    }
+
     func testSampleAnswersDecode() async throws {
         let client = AppSettings.shared.client
         let status = try await client.status()

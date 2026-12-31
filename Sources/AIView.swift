@@ -179,8 +179,15 @@ private struct AccountRow: View {
     let store: AIStore
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var width
 
     private var on: Bool { store.isOn(account) }
+    /// Beside each other only where every line of them fits, so that the rows look alike.
+    private var columns: Int { typeSize.isAccessibilitySize || width == .compact && typeSize > .large ? 1 : 2 }
+    private var state: String {
+        if account.inUse, on, let today = account.today, today > 0 { return "Answering now, \(today) today" }
+        return [account.state(), account.answers].compactMap(\.self).joined(separator: ", ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -195,7 +202,7 @@ private struct AccountRow: View {
             .accessibilityAction(named: "Move down") { store.move(account, up: false) }
             // One that is off keeps its limits in view, in grey: they say whether it is worth switching on.
             if !account.quotas.isEmpty {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2), alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: columns), alignment: .leading, spacing: 12) {
                     ForEach(account.quotas) { QuotaMeter(quota: $0, tint: on ? account.color : .gray, account: account.label) }
                 }
             } else if account.signedIn {
@@ -203,12 +210,14 @@ private struct AccountRow: View {
             }
         }
         .padding(.vertical, 6)
+        // the limits start at the edge, and so does the line under them
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(account.label).font(.headline)
-            Text([account.state(), account.answers].compactMap(\.self).joined(separator: ", "))
+            Text(state)
                 .font(.subheadline)
                 .foregroundStyle(account.signedIn ? account.inUse && on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
                 // what it says is about before, until the server answers
@@ -227,22 +236,22 @@ private struct QuotaMeter: View {
     let tint: Color
     var account: String? = nil
 
-    private var used: String { "\(Int(quota.usedPercent.rounded()))% used" }
-    private var resets: String? {
+    private var percent: String { "\(Int(quota.usedPercent.rounded()))%" }
+    private func resets(_ words: (Date) -> String) -> String? {
         guard let date = quota.resetsAt else { return nil }
-        return date > Date() ? "Resets \(DateText.inline(date))" : "Resets any moment"
+        return date > Date() ? "Resets \(words(date))" : "Resets any moment"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Meter(label: quota.label, fraction: quota.fraction, value: used, tint: tint, warnAt: 0.85, criticalAt: 1)
-            if let resets {
+            Meter(label: quota.label, fraction: quota.fraction, value: percent, tint: tint, warnAt: 0.85, criticalAt: 1)
+            if let resets = resets({ DateText.ahead($0) }) {
                 Text(resets).font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([account, "\(quota.label) limit"].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityValue([used, resets].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(["\(percent) used", resets { DateText.inline($0) }].compactMap { $0 }.joined(separator: ", "))
     }
 }
