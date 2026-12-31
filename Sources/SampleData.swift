@@ -92,13 +92,16 @@ enum SampleData {
 
     static let aiJSON = """
     {
-      "provider": "local",
+      "provider": "gemini",
       "choices": [
-        {"id":"local","label":"Local","available":true,"model":"small-model","detail":"","today":12,"quota":[]},
-        {"id":"gemini","label":"Gemini","available":true,"model":"fast-model-2.5-flash-lite-preview","detail":"","today":3,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z","background":{"percent":71,"answers":240,"others":31}},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z","background":{"percent":88,"answers":3120,"others":402}}],
-         "accounts":[{"id":"pro","label":"Gemini Pro","signedIn":true,"on":true,"inUse":true,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z"},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z"}]},{"id":"trial","label":"Gemini trial","signedIn":true,"on":false,"inUse":false,"quota":[{"label":"5 hours","usedPercent":0,"resetsAt":null},{"label":"Week","usedPercent":37,"resetsAt":"2026-10-05T09:00:00Z"}]},{"id":"pro-claude","label":"Claude in Gemini Pro","signedIn":true,"on":true,"inUse":false,"quota":[{"label":"5 hours","usedPercent":2,"resetsAt":null},{"label":"Week","usedPercent":1,"resetsAt":null}]}]},
-        {"id":"claude","label":"Claude","available":true,"model":"strong-model","detail":"","today":0,"quota":[{"label":"5 hours","usedPercent":62,"resetsAt":"2026-10-03T14:40:00Z"},{"label":"Week","usedPercent":91,"resetsAt":"2026-10-08T09:00:00Z"}],
-         "accounts":[{"id":"plan","label":"Your Claude plan","signedIn":true,"on":true,"inUse":false,"quota":[{"label":"5 hours","usedPercent":62,"resetsAt":"2026-10-03T14:40:00Z"},{"label":"Week","usedPercent":91,"resetsAt":"2026-10-08T09:00:00Z"}]}]}
+        {"id":"gemini","label":"Gemini","available":true,"model":"fast-model","detail":"","today":271,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z","background":{"percent":71,"answers":240,"others":31}},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z","background":{"percent":88,"answers":3120,"others":402}}]},
+        {"id":"claude","label":"Claude","available":true,"model":"strong-model","detail":"","today":1,"quota":[{"label":"5 hours","usedPercent":62,"resetsAt":"2026-10-03T14:40:00Z"},{"label":"Week","usedPercent":91,"resetsAt":"2026-10-08T09:00:00Z"}]}
+      ],
+      "order": [
+        {"key":"gemini/pro","label":"Gemini Pro","signedIn":true,"on":true,"inUse":true,"today":271,"quota":[{"label":"5 hours","usedPercent":4,"resetsAt":"2026-10-03T15:18:07Z"},{"label":"Week","usedPercent":18,"resetsAt":"2026-10-06T09:00:00Z"}]},
+        {"key":"gemini/trial","label":"Gemini trial","signedIn":true,"on":false,"inUse":false,"today":0,"quota":[{"label":"5 hours","usedPercent":0,"resetsAt":null},{"label":"Week","usedPercent":37,"resetsAt":"2026-10-05T09:00:00Z"}]},
+        {"key":"claude/plan","label":"Your Claude plan","signedIn":true,"on":true,"inUse":false,"today":1,"quota":[{"label":"5 hours","usedPercent":62,"resetsAt":"2026-10-03T14:40:00Z"},{"label":"Week","usedPercent":91,"resetsAt":"2026-10-08T09:00:00Z"}]},
+        {"key":"gemini/pro-claude","label":"Claude in Gemini Pro","signedIn":true,"on":true,"inUse":false,"today":0,"quota":[{"label":"5 hours","usedPercent":2,"resetsAt":null},{"label":"Week","usedPercent":1,"resetsAt":null}]}
       ]
     }
     """

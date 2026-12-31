@@ -1,9 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Who answers for every app at home, what is left of each quota, and one tap to
-/// change it; then what the server writes on its own with what is left. The order
-/// never changes, so a card does not move under the finger.
+/// Which accounts answer for every app at home, in the order they are asked, and what is
+/// left of each; then what the server writes on its own with what is left.
 struct AIView: View {
     let store: AIStore
     let background: BackgroundStore
@@ -17,15 +16,13 @@ struct AIView: View {
                                        description: Text("Add the server in Settings on Home first."))
             } else if showList {
                 List {
-                    if let status = store.status {
+                    if store.status != nil {
                         if let error = store.loadError ?? staleBackground { StaleNote(error) }
-                        if status.choices.isEmpty {
+                        if store.accounts.isEmpty {
                             ContentUnavailableView("No AI set up", systemImage: "sparkles", description: Text("The server lists none."))
                                 .listRowBackground(Color.clear)
-                        }
-                        ForEach(status.choices) { choice in
-                            Section { AIChoiceCard(choice: choice, active: status.active, store: store) }
-                                .listSectionSpacing(12)
+                        } else {
+                            AccountsSection(store: store)
                         }
                     } else if store.unsupported {
                         Section {
@@ -138,9 +135,9 @@ private struct BookPoolSection: View {
     }
 }
 
-private extension AIChoice {
+private extension AIAccount {
     var color: Color {
-        switch id {
+        switch provider {
         case "claude": .brown
         case "gemini": .blue
         default: AreaColor.ai
@@ -148,7 +145,7 @@ private extension AIChoice {
     }
 
     var symbol: String {
-        switch id {
+        switch provider {
         case "claude": "asterisk"
         case "gemini": "sparkle"
         default: "sparkles"
@@ -156,159 +153,67 @@ private extension AIChoice {
     }
 }
 
-private struct AIChoiceCard: View {
-    let choice: AIChoice
-    let active: AIChoice?
+/// The accounts, held and dragged into the order they are to be asked.
+private struct AccountsSection: View {
     let store: AIStore
 
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var timerWidth: CGFloat = 56
-
-    private var inUse: Bool { active?.id == choice.id }
-    private var testing: Bool { store.switching == choice.id && !inUse }
-    private var keepsAnswering: String { active?.label ?? "The current one" }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // not ViewThatFits: a long model name would move one card's button and not the next one's
-            if typeSize.isAccessibilitySize {
-                name
-                control
-            } else {
-                HStack(alignment: .top, spacing: 12) {
-                    name
-                    Spacer(minLength: 0)
-                    control
+        Section {
+            ForEach(store.accounts) { AccountRow(account: $0, store: store) }
+                .onMove { store.move(from: $0, to: $1) }
+        } header: {
+            Text("Asked in this order")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                if let why = store.orderRefusal {
+                    Text("The order was not changed. \(why)").foregroundStyle(.orange)
                 }
+                Text("When an account can’t answer or has reached its limit, the next one is asked. Hold and drag to change the order.")
             }
-            messages
-            if choice.severalAccounts.isEmpty {
-                ForEach(choice.quotas) { QuotaMeter(quota: $0, tint: choice.color) }
-            } else {
-                ForEach(choice.severalAccounts) { account in
-                    Divider()
-                    AccountRows(account: account, choice: choice, store: store)
-                }
-            }
-        }
-        .listRowInsets(EdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18))
-        .animation(.default, value: testing)
-        .animation(.default, value: inUse)
-    }
-
-    private var name: some View {
-        HStack(alignment: .top, spacing: 12) {
-            AreaIcon(symbol: choice.symbol, color: choice.color)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(choice.label).font(.title3.bold())
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var subtitle: String {
-        let count = choice.today ?? 0
-        let answers = count == 0 ? "No answers today" : count == 1 ? "1 answer today" : "\(count) answers today"
-        guard let model = choice.model, !model.isEmpty else { return answers }
-        return "\(answers), \(model)"
-    }
-
-    @ViewBuilder
-    private var control: some View {
-        if inUse {
-            Label { Text("In use") } icon: { Image(systemName: "checkmark").foregroundStyle(.green) }
-                .font(.subheadline.weight(.semibold))
-        } else if testing {
-            HStack(spacing: 10) {
-                Text(store.switchingSince, style: .timer)
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: timerWidth, alignment: .trailing)
-                ProgressView()
-            }
-        } else if choice.available {
-            let retried = store.refusals[choice.id] != nil || store.unconfirmed.contains(choice.id)
-            Button(retried ? "Try again" : "Use") { store.use(choice) }
-                .fontWeight(.semibold)
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .disabled(store.switching != nil)
-                .accessibilityLabel(retried ? "Try again with \(choice.label)" : "Use \(choice.label)")
-                // Voice Control: what is written on it works too
-                .accessibilityInputLabels(retried
-                    ? ["Try again", "Try again with \(choice.label)"] : ["Use \(choice.label)", "Use"])
-        } else {
-            Text("Not available").font(.subheadline).foregroundStyle(.secondary)
-        }
-    }
-
-    private var noQuota: String {
-        if let detail = choice.detail, !detail.isEmpty { return detail }
-        return "Quota not reported."
-    }
-
-    @ViewBuilder
-    private var messages: some View {
-        if testing {
-            Text("Testing \(choice.label) first. This can take a minute; \(keepsAnswering) keeps answering until then.")
-                .font(.subheadline)
-        }
-        if !inUse, let refusal = store.refusals[choice.id] {
-            Text("Not switched. \(refusal) \(keepsAnswering) is still answering.")
-                .font(.subheadline)
-                .foregroundStyle(.red)
-        } else if !inUse, store.unconfirmed.contains(choice.id) {
-            Text("Couldn't confirm the switch. Refresh to check which AI is in use.")
-                .font(.subheadline)
-                .foregroundStyle(.orange)
-        }
-        if !choice.available {
-            if let detail = choice.detail, !detail.isEmpty {
-                Text(detail).font(.subheadline).foregroundStyle(inUse ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-            }
-        } else if choice.quotas.isEmpty, choice.severalAccounts.isEmpty {
-            Text(noQuota)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
         }
     }
 }
 
-/// One sign-in of a provider that has several: its switch, what it is doing, and its limits.
-private struct AccountRows: View {
+private struct AccountRow: View {
     let account: AIAccount
-    let choice: AIChoice
     let store: AIStore
 
-    private var stateColor: AnyShapeStyle { account.signedIn ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange) }
+    @ScaledMetric(relativeTo: .body) private var meterWidth: CGFloat = 120
+
+    private var on: Bool { store.isOn(account) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if account.key != nil {
-                Toggle(isOn: Binding(get: { store.isOn(account, of: choice) }, set: { store.turn(account, of: choice, on: $0) })) { words }
-                    .tint(choice.color)
-                    .disabled(!store.turning.isEmpty)
-            } else {
-                words.accessibilityElement(children: .combine)
-            }
-            // One that is off keeps its limits in view, in grey: they say whether it is worth switching on.
-            Group {
-                ForEach(account.quotas) { QuotaMeter(quota: $0, tint: store.isOn(account, of: choice) ? choice.color : .gray, account: account.label) }
-                if account.signedIn, account.quotas.isEmpty {
-                    Text("Quota not reported.").font(.subheadline).foregroundStyle(.secondary)
+            Toggle(isOn: Binding(get: { on }, set: { store.turn(account, on: $0) })) {
+                HStack(spacing: 13) {
+                    AreaIcon(symbol: account.symbol, color: account.color)
+                    words
                 }
             }
+            .tint(account.color)
+            .accessibilityAction(named: "Move up") { store.move(account, up: true) }
+            .accessibilityAction(named: "Move down") { store.move(account, up: false) }
+            // One that is off keeps its limits in view, in grey: they say whether it is worth switching on.
+            if !account.quotas.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: meterWidth), spacing: 18, alignment: .top)], alignment: .leading, spacing: 12) {
+                    ForEach(account.quotas) { QuotaMeter(quota: $0, tint: on ? account.color : .gray, account: account.label) }
+                }
+            } else if account.signedIn {
+                Text("Quota not reported.").font(.subheadline).foregroundStyle(.secondary)
+            }
         }
+        .padding(.vertical, 6)
     }
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(account.label).font(.headline)
-            Text(account.state()).font(.subheadline).foregroundStyle(stateColor)
+            Text([account.state(), account.answers].compactMap(\.self).joined(separator: ", "))
+                .font(.subheadline)
+                .foregroundStyle(account.signedIn ? account.inUse && on ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
                 // what it says is about before, until the server answers
-                .opacity(store.turning[AIStore.slot(account, of: choice)] == nil ? 1 : 0.4)
-            if let refusal = store.accountRefusals[AIStore.slot(account, of: choice)] {
+                .opacity(store.isChanging ? 0.4 : 1)
+            if let refusal = store.refusals[account.id] {
                 Text(refusal).font(.subheadline).foregroundStyle(.orange)
             }
         }

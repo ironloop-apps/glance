@@ -193,11 +193,10 @@ struct APIClient {
         try await get("/api/v1/ai")
     }
 
-    /// The server tests the new provider before it switches, which takes up to a
-    /// minute; the server itself gives up after two. A refusal changes nothing and says why.
-    func useAI(provider: String) async throws -> AIStatus {
-        let body = try JSONEncoder().encode(["provider": provider])
-        let data = try await send(path: "/api/v1/ai/provider", method: "POST", body: body, timeout: 125)
+    /// All accounts, in the order they are to be asked.
+    func orderAI(_ order: [String]) async throws -> AIStatus {
+        let body = try JSONEncoder().encode(["order": order])
+        let data = try await send(path: "/api/v1/ai/order", method: "POST", body: body, timeout: 45)
         return try Self.decode(AIStatus.self, from: data)
     }
 

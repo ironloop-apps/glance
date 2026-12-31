@@ -22,39 +22,89 @@ final class GlanceTests: XCTestCase {
         }
     }
 
-    func testSeveralSignInsOfOneAI() async throws {
+    func testTheAccountsAndWhatTheySay() async throws {
         let ai = try await AppSettings.shared.client.ai()
-        let gemini = try XCTUnwrap(ai.choices.first { $0.id == "gemini" })
-        XCTAssertEqual(gemini.severalAccounts.map { $0.state() }, ["Answering", "Switched off", "Ready"])
-        XCTAssertEqual(gemini.severalAccounts.map(\.quotas.count), [2, 2, 2])
-        XCTAssertTrue(ai.choices.filter { $0.id == "local" }.allSatisfy(\.severalAccounts.isEmpty), "one without accounts shows as before")
-        XCTAssertEqual(ai.choices.first { $0.id == "claude" }?.severalAccounts.map(\.label), ["Your Claude plan"], "one account with a switch")
+        let list = try XCTUnwrap(ai.order)
+        XCTAssertEqual(list.map(\.id), ["gemini/pro", "gemini/trial", "claude/plan", "gemini/pro-claude"])
+        XCTAssertEqual(list.map { $0.state() }, ["Answering now", "Switched off", "Ready", "Ready"])
+        XCTAssertEqual(list.map(\.provider), ["gemini", "gemini", "claude", "gemini"])
+        XCTAssertEqual(list.map(\.name), ["pro", "trial", "plan", "pro-claude"])
+        XCTAssertEqual(list.map(\.answers), ["271 answers today", nil, "1 answer today", nil])
         let now = Date()
-        func state(_ signedIn: Bool, _ backAt: Date?) -> String {
-            AIAccount(key: nil, label: "A", signedIn: signedIn, inUse: false, on: nil, quota: nil, backAt: backAt).state(now: now)
+        func state(_ signedIn: Bool, _ backAt: Date?, _ used: Double = 0) -> String {
+            AIAccount(id: "a/b", label: "A", signedIn: signedIn, on: true, inUse: false, today: nil,
+                      quota: [AIQuota(label: "Week", usedPercent: used, resetsAt: nil, background: nil)], backAt: backAt).state(now: now)
         }
         XCTAssertEqual(state(false, nil), "Not signed in")
-        XCTAssertTrue(state(true, now.addingTimeInterval(600)).hasPrefix("Tried again "))
+        XCTAssertTrue(state(true, now.addingTimeInterval(600)).hasPrefix("Asked again "))
         XCTAssertEqual(state(true, now.addingTimeInterval(-5)), "Ready")
+        XCTAssertEqual(state(true, nil, 100), "Limit reached")
+        let older = try APIClient.decode(AIStatus.self, from: Data(#"{"provider":"gemini","choices":[]}"#.utf8))
+        XCTAssertNil(older.order, "a server without the list")
     }
 
     func testAnAccountSwitchMovesAtOnceAndBackWhenRefused() async throws {
         let store = AIStore()
         await store.load()
-        let gemini = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
-        let trial = try XCTUnwrap(gemini.severalAccounts.first { $0.id == "trial" })
-        store.turn(trial, of: gemini, on: true)
-        XCTAssertTrue(store.isOn(trial, of: gemini), "at once")
-        try await wait("answered") { store.turning.isEmpty }
-        let after = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
-        XCTAssertEqual(after.severalAccounts.first { $0.id == "trial" }?.isOn, true)
-        let pro = try XCTUnwrap(after.severalAccounts.first)
-        store.turn(pro, of: after, on: false)
-        XCTAssertFalse(store.isOn(pro, of: after))
-        try await wait("refused") { store.turning.isEmpty }
-        XCTAssertTrue(store.isOn(pro, of: after))
-        XCTAssertNotNil(store.accountRefusals["gemini/pro"])
-        XCTAssertNil(store.accountRefusals["pro"], "never another provider's account of the same name")
+        func account(_ id: String) throws -> AIAccount { try XCTUnwrap(store.accounts.first { $0.id == id }) }
+        // two at once: one is made, the server refuses the other
+        store.turn(try account("gemini/trial"), on: true)
+        store.turn(try account("claude/plan"), on: false)
+        XCTAssertTrue(store.isOn(try account("gemini/trial")), "at once")
+        XCTAssertFalse(store.isOn(try account("claude/plan")))
+        try await wait("answered") { !store.isChanging }
+        XCTAssertTrue(try account("gemini/trial").on)
+        XCTAssertTrue(store.isOn(try account("claude/plan")), "back on")
+        XCTAssertEqual(Array(store.refusals.keys), ["claude/plan"])
+        XCTAssertEqual([store.switched, store.refused], [1, 1])
+    }
+
+    func testTheOrderMovesAtOnce() async throws {
+        let store = AIStore()
+        await store.load()
+        let ids = { store.accounts.map(\.id) }
+        store.move(from: [2], to: 0)
+        XCTAssertEqual(ids(), ["claude/plan", "gemini/pro", "gemini/trial", "gemini/pro-claude"], "at once")
+        try await Task.sleep(nanoseconds: 100_000_000)
+        store.move(from: [0], to: 4) // again, before the server answered
+        let last = ["gemini/pro", "gemini/trial", "gemini/pro-claude", "claude/plan"]
+        XCTAssertEqual(ids(), last)
+        try await wait("answered") { !store.isChanging }
+        XCTAssertEqual(ids(), last)
+        XCTAssertEqual(store.status?.order?.map(\.id), last, "the last one counts")
+        store.move(store.accounts[3], up: true)
+        XCTAssertEqual(ids(), ["gemini/pro", "gemini/trial", "claude/plan", "gemini/pro-claude"])
+        store.move(store.accounts[0], up: true)
+        store.move(store.accounts[0], up: false)
+        XCTAssertEqual(ids(), ["gemini/trial", "gemini/pro", "claude/plan", "gemini/pro-claude"])
+        try await wait("answered") { !store.isChanging }
+        XCTAssertEqual(store.accounts.first(where: \.inUse)?.id, "gemini/pro", "the first is off")
+    }
+
+    func testAnOrderThatIsRefusedOrLost() async throws {
+        let server = SampleServer()
+        var made = false
+        var error = APIError.server(500, "Couldn't save that. Nothing was changed.")
+        APIClient.stand = { request in
+            guard request.url?.path == "/api/v1/ai/order" else { return try await server.answer(request) }
+            if made { _ = try await server.answer(request) }
+            throw error
+        }
+        let store = AIStore()
+        await store.load()
+        let before = store.accounts.map(\.id)
+        store.move(from: [2], to: 0)
+        try await wait("refused") { !store.isChanging }
+        XCTAssertEqual(store.accounts.map(\.id), before, "back")
+        XCTAssertNotNil(store.orderRefusal)
+        // The answer was lost, but the server had made the change.
+        made = true
+        error = .transport("The connection dropped.", .networkConnectionLost)
+        store.move(from: [2], to: 0)
+        XCTAssertNil(store.orderRefusal)
+        try await wait("found out") { !store.isChanging }
+        XCTAssertEqual(store.accounts.first?.id, "claude/plan")
+        XCTAssertNil(store.orderRefusal)
     }
 
     func testSampleAnswersDecode() async throws {
@@ -155,20 +205,6 @@ final class GlanceTests: XCTestCase {
         store.run(try XCTUnwrap(store.pinned.first { $0.id == "filter-resume" }))
         try await wait("pause is back") { store.pinned.map(\.id) == ["filter-pause-5", "backup-now"] }
         XCTAssertNil(store.results["filter-pause-5"], "no check mark from last time")
-    }
-
-    func testSwitchingAI() async throws {
-        let store = AIStore()
-        await store.load()
-        let choices = try XCTUnwrap(store.status?.choices)
-        store.use(try XCTUnwrap(choices.first { $0.id == "claude" }))
-        try await wait("the refusal") { store.switching == nil }
-        XCTAssertEqual(store.refusals["claude"], "The test question timed out.")
-        XCTAssertEqual(store.status?.provider, "local")
-        store.use(try XCTUnwrap(choices.first { $0.id == "gemini" }))
-        try await wait("the switch") { store.switching == nil }
-        XCTAssertEqual(store.status?.provider, "gemini")
-        XCTAssertTrue(store.refusals.isEmpty)
     }
 
     /// A new server gets new stores, and a run followed by the old ones stays with the old server.
@@ -737,73 +773,6 @@ final class GlanceTests: XCTestCase {
         XCTAssertEqual(store.results[action.id]?.state, .unknown)
         XCTAssertEqual(store.announced?.state, .unknown)
         XCTAssertEqual(store.announced?.failed, false)
-    }
-
-    func testAISwitchUnconfirmedVsRejectedAndSwitched() async throws {
-        let server = SampleServer()
-        let oldAI = try JSONSerialization.data(withJSONObject: SampleData.object(SampleData.aiJSON))
-        var aiAnswer: Result<Data, Error> = .success(oldAI)
-        var postError: Error = APIError.transport("lost", .networkConnectionLost)
-        var checks = 0
-        var failAfterFirstCheck = false
-        APIClient.stand = { request in
-            let path = request.url?.path ?? ""
-            if request.httpMethod == "POST", path == "/api/v1/ai/provider" {
-                throw postError
-            }
-            if request.httpMethod == "GET", path == "/api/v1/ai" {
-                if checks == 0 && !failAfterFirstCheck {
-                    return try await server.answer(request)
-                }
-                checks += 1
-                if failAfterFirstCheck {
-                    if checks == 1 { return (oldAI, 200) }
-                    throw APIError.transport("still offline", .notConnectedToInternet)
-                }
-                return (try aiAnswer.get(), 200)
-            }
-            return try await server.answer(request)
-        }
-
-        let store = AIStore(confirmTimeout: 0.15, serverTimeout: 0.05, pollInterval: .milliseconds(25))
-        await store.load()
-        let gemini = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
-
-        // Early check answers with old provider before serverTimeout, later checks fail -> unconfirmed
-        checks = 0
-        failAfterFirstCheck = true
-        store.use(gemini)
-        try await wait("early answer then offline is unconfirmed") { store.switching == nil }
-        XCTAssertTrue(store.unconfirmed.contains("gemini"))
-        XCTAssertTrue(store.refusals.isEmpty)
-        failAfterFirstCheck = false
-
-        // Offline error fails at once without polling
-        postError = APIError.transport("Could not connect to the server.", .cannotConnectToHost)
-        aiAnswer = .failure(APIError.transport("should not poll", .timedOut))
-        checks = 1
-        store.use(gemini)
-        try await wait("offline fails immediately") { store.switching == nil }
-        XCTAssertEqual(store.refusals["gemini"], "Could not connect to the server.")
-        XCTAssertTrue(store.unconfirmed.isEmpty)
-
-        // Poll answers with old provider after serverTimeout -> rejected
-        postError = APIError.transport("lost", .networkConnectionLost)
-        aiAnswer = .success(oldAI)
-        store.use(gemini)
-        try await wait("rejected finishes") { store.switching == nil }
-        XCTAssertEqual(store.refusals["gemini"], "The connection dropped before the server answered.")
-        XCTAssertTrue(store.unconfirmed.isEmpty)
-
-        // Poll answers with new provider -> switched
-        var switchedJSON = SampleData.object(SampleData.aiJSON)
-        switchedJSON["provider"] = "gemini"
-        aiAnswer = .success(try JSONSerialization.data(withJSONObject: switchedJSON))
-        store.use(gemini)
-        try await wait("switched finishes") { store.switching == nil }
-        XCTAssertEqual(store.status?.provider, "gemini")
-        XCTAssertTrue(store.unconfirmed.isEmpty)
-        XCTAssertTrue(store.refusals.isEmpty)
     }
 
     func testSuggestedPlaces() throws {

@@ -499,23 +499,26 @@ final class EveryButtonTests: XCTestCase {
 
     // MARK: AI
 
-    func testSwitchAI() {
+    func testReorderTheAccounts() {
         launch("healthy")
         tab("AI")
-        see("Local")
+        see("Asked in this order")
         sleep(1)
         snap("ai")
-        button("Use Claude").tap()
-        see("Testing Claude first")
-        XCTAssertFalse(app.buttons["Use Gemini"].isEnabled, "one switch at a time")
-        snap("ai-testing")
-        see("Not switched. The test question timed out.", 12)
-        snap("ai-refused")
-        button("Use Gemini").tap()
-        XCTAssertTrue(app.buttons["Use Local"].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.buttons["Use Gemini"].waitForNonExistence(timeout: 5))
-        gone("Not switched")
-        snap("ai-switched")
+        let pro = kindSwitch("Gemini Pro, Answering"), plan = kindSwitch("Your Claude plan")
+        XCTAssertLessThan(pro.frame.minY, plan.frame.minY)
+        // held by its name, dragged above the first
+        let grip = CGVector(dx: 0.4, dy: 0.5)
+        plan.coordinate(withNormalizedOffset: grip)
+            .press(forDuration: 1, thenDragTo: pro.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: -0.6)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        see("Your Claude plan, Answering now", contains: true, 12)
+        let first = kindSwitch("Your Claude plan"), second = kindSwitch("Gemini Pro")
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
+        XCTAssertEqual(first.value as? String, "1", "dragging is no tap on the switch")
+        snap("ai-reordered")
+        tab("Home")
+        tab("AI")
+        see("Your Claude plan, Answering now", contains: true)
     }
 
     func testSwitchAnAccount() {
@@ -523,16 +526,16 @@ final class EveryButtonTests: XCTestCase {
         tab("AI")
         let trial = kindSwitch("Gemini trial")
         XCTAssertEqual(trial.value as? String, "0")
-        see("Switched off")
+        see("Switched off", contains: true)
         snap("ai-account-off")
         flip(trial)
         becomes(trial, "value == '1'", "on")
         gone("Switched off")
         snap("ai-account-on")
-        let pro = kindSwitch("Answering")
-        flip(pro)
-        see("Couldn't save the switch")
-        becomes(pro, "value == '1'", "back on: the server said no")
+        let plan = kindSwitch("Your Claude plan")
+        flip(plan)
+        see("Couldn't save that", contains: true)
+        becomes(plan, "value == '1'", "back on: the server said no")
         snap("ai-account-refused")
     }
 
@@ -572,7 +575,7 @@ final class EveryButtonTests: XCTestCase {
     func testBackgroundSpeed() {
         launch("healthy")
         tab("AI")
-        see("Local")
+        see("Your Claude plan")
         let dial = app.segmentedControls.firstMatch
         reach(dial, "the dial")
         see("Writing 2 at a time")
@@ -610,7 +613,7 @@ final class EveryButtonTests: XCTestCase {
     func testBackgroundKinds() {
         launch("healthy")
         tab("AI")
-        see("Local")
+        see("Your Claude plan")
         let spoilers = kindSwitch("Spoiler check")
         XCTAssertEqual(spoilers.value as? String, "1")
         // at the end of the list, where one that got shorter jumped to the top
@@ -657,14 +660,12 @@ final class EveryButtonTests: XCTestCase {
     func testBackgroundShareAndOlderServer() {
         launch("healthy")
         tab("AI")
-        button("Use Gemini").tap()
-        XCTAssertTrue(app.buttons["Use Local"].waitForExistence(timeout: 12))
         reach(any("71%", contains: true), "the share of 5 hours")
         see("240 answers, 31 for everything else")
         snap("background-share")
         launch("healthy,older")
         tab("AI")
-        see("Local")
+        see("Your Claude plan")
         for _ in 0..<3 { app.swipeUp() }
         XCTAssertFalse(any("Background work").exists)
         snap("ai-older-server")
@@ -833,7 +834,7 @@ final class EveryButtonTests: XCTestCase {
         sleep(1)
         snap("watch-\(suffix)")
         tab("AI")
-        see("Local")
+        see("Your Claude plan")
         sleep(1)
         snap("ai-\(suffix)")
         for part in ["speed", "kinds"] {
