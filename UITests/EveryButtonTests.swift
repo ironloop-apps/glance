@@ -326,6 +326,8 @@ final class EveryButtonTests: XCTestCase {
     /// The page behind an open menu is refreshed every 2 seconds. Rebuilt with it, the menu's words
     /// fade out and in, and a tap in that moment is lost.
     private func staysStill(_ item: XCUIElement, line: UInt = #line) {
+        // it grows into place first
+        Thread.sleep(forTimeInterval: 1.5)
         let frame = item.frame
         var darkest: [Int] = []
         let end = Date().addingTimeInterval(12)
