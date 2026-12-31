@@ -122,6 +122,8 @@ final class GlanceTests: XCTestCase {
         _ = try await client.sideloadApps()
         let builds = try await client.sideloadBuilds(app: "reader")
         XCTAssertEqual(builds.count, 3)
+        let icon = try await client.sideloadIcon(app: "reader")
+        XCTAssertEqual(icon.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]), "a PNG")
     }
 
     func testARestartFixesTheProblem() async throws {

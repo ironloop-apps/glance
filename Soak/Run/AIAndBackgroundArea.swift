@@ -176,6 +176,17 @@ final class AIAndBackgroundArea: Area {
         stage.step = s.steps.count
     }
 
+    /// A change the server refused leaves its reason on the page, unless a newer one took its place
+    /// or things are as asked for all the same, as after off, refused, and on again.
+    private func checkReason(_ flight: Flight, _ what: String) {
+        let key = "\(flight.body["provider"] as? String ?? "")/\(flight.body["account"] as? String ?? "")"
+        let told = what == "order"
+            ? ai.orderRefusal != nil || ai.newOrder != nil || flight.body["order"] as? [String] == serverOrder
+            : ai.refusals[key] != nil || ai.turning[key] != nil || flight.body["on"] as? Bool == serverAccounts[key]
+        stage.check("ai.refusalSaysWhy", told, "A change of the AI accounts that was refused says why",
+                    expected: "a reason", got: "none")
+    }
+
     func finish() async {
         // Record what un-refused switches wanted? No, settle everything through server cleanly,
         // then check UI state matches server state when not olderServer.
@@ -472,12 +483,13 @@ final class AIAndBackgroundArea: Area {
             if mode == 1 || mode != 2 && !apply(flight) {
                 flight.resume(with: Net.json(["error": "Couldn't save that."], code: 500))
                 await settleNewFollowUps(excluding: existingIDs, until: settled)
+                checkReason(flight, what)
                 stage.say("AI \(what) refused")
             } else if mode == 2 {
-                _ = apply(flight) // made, but the answer is lost
+                let made = flight.id.isMultiple(of: 2) && apply(flight) // the answer is lost either way
                 flight.resume(with: .failure(APIError.transport("The connection dropped.", .networkConnectionLost)))
                 await settleNewFollowUps(excluding: existingIDs, until: settled)
-                stage.say("AI \(what) answer lost (reconciled)")
+                stage.say("AI \(what) answer lost, \(made ? "made" : "not made")")
             } else {
                 confirm()
                 flight.resume(with: Net.json(aiDict()))

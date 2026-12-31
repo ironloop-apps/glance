@@ -171,11 +171,13 @@ struct LoadFailure: View {
 struct AreaIcon: View {
     let symbol: String
     let color: Color
+    /// Its side at the usual text size.
+    var full: CGFloat = 30
 
-    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 30
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
-        let size = min(side, 44)
+        let size = full * min(scale, 1.47)
         Image(systemName: symbol)
             .font(.system(size: size * 0.5, weight: .semibold))
             .foregroundStyle(.white)

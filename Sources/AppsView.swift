@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @Observable
 final class SideloadStore {
@@ -8,6 +9,10 @@ final class SideloadStore {
     /// How the last update of each app went.
     private(set) var outcomes: [String: Outcome] = [:]
     private(set) var loaded = false
+    /// Each app's own icon, once the server sent it.
+    private(set) var icons: [String: Data] = [:]
+    /// The signed build an icon was asked for: another one may have another icon.
+    private var iconBuilds: [String: Date] = [:]
     private var updateTasks: [String: Task<Void, Never>] = [:]
 
     struct Outcome {
@@ -35,10 +40,26 @@ final class SideloadStore {
             apps = try await server.sideloadClient.sideloadApps()
             loadError = nil
             loaded = true
+            await loadIcons()
         } catch is CancellationError {
             // a restarted refresh task; keep what is on screen
         } catch {
             loadError = error.localizedDescription
+        }
+    }
+
+    /// One that fails leaves the plain symbol, and is asked for again with the next load.
+    @MainActor
+    private func loadIcons() async {
+        for app in apps {
+            guard let build = app.state?.signedAt, iconBuilds[app.id] != build else { continue }
+            do {
+                icons[app.id] = try await server.sideloadClient.sideloadIcon(app: app.id)
+                iconBuilds[app.id] = build
+            } catch APIError.server(404, _) {
+                icons[app.id] = nil
+                iconBuilds[app.id] = build // it has none
+            } catch {}
         }
     }
 
@@ -151,7 +172,7 @@ struct AppsView: View {
     private func row(_ app: SideloadApp) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                AreaIcon(symbol: "app.fill", color: AreaColor.pick(app.id))
+                AppIcon(data: store.icons[app.id], id: app.id)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.name).font(.headline)
                     Text(state(of: app)).font(.subheadline).foregroundStyle(.secondary)
@@ -190,6 +211,30 @@ struct AppsView: View {
         guard let state = app.state else { return "Not signed yet" }
         let chosen = state.pinned == true ? " (chosen by you)" : ""
         return "\(state.tag)\(chosen), signed \(state.signedAt.formatted(.relative(presentation: .named)))"
+    }
+}
+
+/// The app's own icon, or a plain one in its place.
+private struct AppIcon: View {
+    let data: Data?
+    let id: String
+
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 40
+
+    var body: some View {
+        if let data, let image = UIImage(data: data) {
+            let size = min(side, 60)
+            let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
+                .accessibilityHidden(true)
+        } else {
+            AreaIcon(symbol: "app.fill", color: AreaColor.pick(id), full: 40)
+        }
     }
 }
 

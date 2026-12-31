@@ -328,6 +328,7 @@ final class ActionsArea: Area {
     private func perform(_ s: Step) async {
         switch Do(rawValue: s.op) {
         case .load:
+            let asked = Set(net.flights.map(\.id))
             pendingExternalLoads += 1
             let t = Task { @MainActor in
                 await store.load()
@@ -335,7 +336,8 @@ final class ActionsArea: Area {
                 self.completedLoads += 1
             }
             loadTasks.append(t)
-            await net.waitUntil { self.net.flights.contains { $0.path == "/api/v1/actions" } }
+            // this one, not one from before: otherwise two can leave in the wrong order
+            await net.waitUntil { self.net.flights.contains { $0.path == "/api/v1/actions" && !asked.contains($0.id) } }
             stage.say("requests action and job list")
 
         case .runAction:

@@ -125,6 +125,12 @@ struct APIClient {
         try await get("/api/apps")
     }
 
+    /// The app's Home Screen icon, as a picture file.
+    func sideloadIcon(app id: String) async throws -> Data {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await send(path: "/api/apps/\(encoded)/icon", method: "GET")
+    }
+
     func sideloadBuilds(app id: String, page: Int = 1) async throws -> [SideloadBuild] {
         let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         return try await get("/api/apps/\(encoded)/builds?page=\(page)")

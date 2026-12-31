@@ -155,6 +155,8 @@ actor SampleServer {
             if "\(body["tmdbId"] ?? "")" == "11" { return text(409, "already requested") }
             return "\(body["tmdbId"] ?? "")" == "12" ? text(502, "request failed") : json(["status": "requested"])
         case ("GET", "/api/apps"): return json(SampleData.list(SampleData.appsJSON))
+        case ("GET", _) where path.hasSuffix("/icon"):
+            return (Data(base64Encoded: SampleData.appIcon) ?? Data(), 200)
         case ("GET", _) where path.hasSuffix("/builds"): return json(SampleData.list(SampleData.buildsJSON))
         case ("POST", _) where path.hasPrefix("/api/apps/"):
             signing[parts[2]] = Date().addingTimeInterval(3)
