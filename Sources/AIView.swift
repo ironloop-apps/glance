@@ -237,21 +237,21 @@ private struct QuotaMeter: View {
     var account: String? = nil
 
     private var percent: String { "\(Int(quota.usedPercent.rounded()))%" }
-    private func resets(_ words: (Date) -> String) -> String? {
+    private var resets: String? {
         guard let date = quota.resetsAt else { return nil }
-        return date > Date() ? "Resets \(words(date))" : "Resets any moment"
+        return date > Date() ? "Resets \(DateText.ahead(date))" : "Resets any moment"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Meter(label: quota.label, fraction: quota.fraction, value: percent, tint: tint, warnAt: 0.85, criticalAt: 1)
-            if let resets = resets({ DateText.ahead($0) }) {
+            if let resets {
                 Text(resets).font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([account, "\(quota.label) limit"].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityValue(["\(percent) used", resets { DateText.inline($0) }].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(["\(percent) used", resets].compactMap { $0 }.joined(separator: ", "))
     }
 }
