@@ -521,6 +521,23 @@ final class EveryButtonTests: XCTestCase {
         see("Your Claude plan, Answering now", contains: true)
     }
 
+    /// PROBE, never on main: which way of dragging moves a row.
+    func testDragProbe() {
+        for (name, y, hold, end) in [("name", 0.5, 1.0, 0.27), ("name long", 0.5, 2.0, 0.27), ("limits", 2.1, 1.0, 0.27), ("limits high", 2.1, 1.0, 0.24)] {
+            launch("healthy")
+            tab("AI")
+            see("Asked in this order")
+            sleep(1)
+            let plan = kindSwitch("Your Claude plan")
+            plan.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: y))
+                .press(forDuration: hold, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: end)), withVelocity: .slow, thenHoldForDuration: 1)
+            sleep(3)
+            let order = app.switches.allElementsBoundByIndex.map { "\($0.label.prefix(12))@\(Int($0.frame.minY))" }
+            print("AUDIT drag \(name) to \(end): \(order)")
+            snap("probe-\(name)-\(end)")
+        }
+    }
+
     func testSwitchAnAccount() {
         launch("healthy")
         tab("AI")
@@ -575,7 +592,7 @@ final class EveryButtonTests: XCTestCase {
     func testBackgroundSpeed() {
         launch("healthy")
         tab("AI")
-        see("Your Claude plan")
+        see("Gemini Pro")
         let dial = app.segmentedControls.firstMatch
         reach(dial, "the dial")
         see("Writing 2 at a time")
@@ -613,7 +630,7 @@ final class EveryButtonTests: XCTestCase {
     func testBackgroundKinds() {
         launch("healthy")
         tab("AI")
-        see("Your Claude plan")
+        see("Gemini Pro")
         let spoilers = kindSwitch("Spoiler check")
         XCTAssertEqual(spoilers.value as? String, "1")
         // at the end of the list, where one that got shorter jumped to the top
@@ -665,7 +682,7 @@ final class EveryButtonTests: XCTestCase {
         snap("background-share")
         launch("healthy,older")
         tab("AI")
-        see("Your Claude plan")
+        see("Gemini Pro")
         for _ in 0..<3 { app.swipeUp() }
         XCTAssertFalse(any("Background work").exists)
         snap("ai-older-server")
@@ -834,7 +851,7 @@ final class EveryButtonTests: XCTestCase {
         sleep(1)
         snap("watch-\(suffix)")
         tab("AI")
-        see("Your Claude plan")
+        see("Gemini Pro")
         sleep(1)
         snap("ai-\(suffix)")
         for part in ["speed", "kinds"] {

@@ -178,7 +178,7 @@ private struct AccountRow: View {
     let account: AIAccount
     let store: AIStore
 
-    @ScaledMetric(relativeTo: .body) private var meterWidth: CGFloat = 120
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var on: Bool { store.isOn(account) }
 
@@ -195,7 +195,7 @@ private struct AccountRow: View {
             .accessibilityAction(named: "Move down") { store.move(account, up: false) }
             // One that is off keeps its limits in view, in grey: they say whether it is worth switching on.
             if !account.quotas.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: meterWidth), spacing: 18, alignment: .top)], alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2), alignment: .leading, spacing: 12) {
                     ForEach(account.quotas) { QuotaMeter(quota: $0, tint: on ? account.color : .gray, account: account.label) }
                 }
             } else if account.signedIn {
@@ -210,7 +210,7 @@ private struct AccountRow: View {
             Text(account.label).font(.headline)
             Text([account.state(), account.answers].compactMap(\.self).joined(separator: ", "))
                 .font(.subheadline)
-                .foregroundStyle(account.signedIn ? account.inUse && on ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                .foregroundStyle(account.signedIn ? account.inUse && on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
                 // what it says is about before, until the server answers
                 .opacity(store.isChanging ? 0.4 : 1)
             if let refusal = store.refusals[account.id] {
