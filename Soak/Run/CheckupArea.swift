@@ -548,8 +548,9 @@ final class CheckupArea: Area {
     }
 
     private func settleNewFollowUps(excluding existingIDs: Set<Int>, until done: () -> Bool) async {
-        let deadline = ContinuousClock.now + .milliseconds(30)
-        while !done(), ContinuousClock.now < deadline {
+        var turns = 0
+        while !done(), turns < 300 {
+            turns += 1
             for f in net.flights where !existingIDs.contains(f.id) && !f.isSettled {
                 f.resume(with: autoReply(f))
             }

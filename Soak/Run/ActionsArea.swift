@@ -357,7 +357,8 @@ final class ActionsArea: Area {
                                 expected: ">= 2 running", got: "\(nowRunning)")
                 }
                 if let prev = prevNotice, prev.state != .succeeded, s.b == 0 {
-                    stage.check("actions.failureNotPushedAside", store.announced?.id == prev.id,
+                    // Newer news of the same action may take its place.
+                    stage.check("actions.failureNotPushedAside", store.announced?.action == prev.action,
                                 "A failure or unknown notice stays until opened or dismissed",
                                 expected: prev.action, got: store.announced?.action ?? "nil")
                 }
@@ -430,7 +431,8 @@ final class ActionsArea: Area {
         if flight.method == "GET", flight.path == "/api/v1/actions" {
             let loadsBefore = completedLoads
             if mode == 5 {
-                actionsMisses += 1
+                // one asked for before the list that is shown says nothing any more
+                if flight.id > actionsShownFlightID { actionsMisses += 1 }
                 flight.resume(with: .failure(APIError.transport("The request timed out.", .timedOut)))
                 if pendingExternalLoads > 0 {
                     await net.waitUntil { self.completedLoads > loadsBefore }
@@ -438,7 +440,11 @@ final class ActionsArea: Area {
                     await net.pump()
                 }
                 if initialLoadDone {
-                    if actionsMisses == 1 {
+                    if actionsMisses == 0 {
+                        stage.check("actions.oldMissIgnored", store.stale == nil,
+                                    "A refresh asked for before the shown list says nothing when it fails",
+                                    expected: "nil stale", got: store.stale ?? "nil")
+                    } else if actionsMisses == 1 {
                         stage.check("actions.oneMissNotStale", store.stale == nil,
                                     "One missed actions refresh does not mark the list stale",
                                     expected: "nil stale", got: store.stale ?? "nil")

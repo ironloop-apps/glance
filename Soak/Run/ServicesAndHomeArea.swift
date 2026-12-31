@@ -381,11 +381,16 @@ final class ServicesAndHomeArea: Area {
             }
             if mode == 3 {
                 if case .loaded = services.state {
-                    serverMisses += 1
+                    // one asked for before the list that is shown says nothing any more
+                    if flight.id > servicesShownFlightID { serverMisses += 1 }
                     flight.resume(with: .failure(APIError.transport("The request timed out.", .timedOut)))
                     if let explicitTask { await explicitTask.value } else { await net.pump() }
                     if explicitTask != nil {
-                        if serverMisses == 1 {
+                        if serverMisses == 0 {
+                            stage.check("home.oldMissIgnored", services.stale == nil,
+                                        "A refresh asked for before the shown list says nothing when it fails",
+                                        expected: "nil stale", got: services.stale ?? "nil")
+                        } else if serverMisses == 1 {
                             stage.check("home.oneMissNotStale", services.stale == nil,
                                         "One missed services refresh does not mark the list stale",
                                         expected: "nil stale", got: services.stale ?? "nil")
@@ -532,8 +537,9 @@ final class ServicesAndHomeArea: Area {
     }
 
     private func settleNewFollowUps(excluding existingIDs: Set<Int>, host: String, until done: () -> Bool) async {
-        let deadline = ContinuousClock.now + .milliseconds(30)
-        while !done(), ContinuousClock.now < deadline {
+        var turns = 0
+        while !done(), turns < 300 {
+            turns += 1
             for f in net.flights where !existingIDs.contains(f.id) && f.host == host && !f.isSettled {
                 f.resume(with: autoReply(f))
             }

@@ -144,7 +144,7 @@ struct Crew {
                 collect(m)
                 if p.terminationReason == .uncaughtSignal || p.terminationStatus != 0 {
                     let stuck = p.terminationStatus == SIGKILL
-                    if crashes.count < 5, let s = crash(Search.seed(seed, m.next), stuck: stuck) { crashes.append(s) }
+                    if crashes.count < 5, let s = crash(Search.seed(seed, m.next), stuck: stuck, until: until + 20) { crashes.append(s) }
                     m.next += UInt64(cores)
                 }
                 if Self.clock() < until - 1 { try? begin(m) }
@@ -176,8 +176,9 @@ struct Crew {
         return 0
     }
 
-    /// Shortens a situation that ends the process, each try in a process of its own.
-    private func crash(_ found: UInt64, stuck: Bool) -> Suspect? {
+    /// Shortens a situation that ends the process, each try in a process of its own. The others wait for it, so it
+    /// ends soon after the run would; then the shortest one so far is told.
+    private func crash(_ found: UInt64, stuck: Bool, until: Double) -> Suspect? {
         let errors = work.appendingPathComponent("try.err"), lines = work.appendingPathComponent("try.out")
         let tryFiles = work.appendingPathComponent("try.files")
         func ends(_ s: Situation) -> Bool {
@@ -185,7 +186,8 @@ struct Crew {
                   let p = try? Self.start([Worker.tryCommand, "--situation", text, "--out", tryFiles.path], xdgDataHome: work, errors: errors, output: lines) else {
                 return false
             }
-            let limit = Self.clock() + 20
+            // One that hangs shows it within seconds.
+            let limit = Self.clock() + (stuck ? 5 : 20)
             while p.isRunning, Self.clock() < limit { usleep(5000) }
             if p.isRunning { kill(p.processIdentifier, SIGKILL) }
             p.waitUntilExit()
@@ -194,9 +196,9 @@ struct Crew {
         var best = Search.situation(found), tries = 0
         guard ends(best) else { return nil }
         var size = max(1, best.steps.count / 2)
-        while tries < 150 {
+        while tries < 150, Self.clock() < until {
             var at = 0
-            while at < best.steps.count, tries < 150 {
+            while at < best.steps.count, tries < 150, Self.clock() < until {
                 var new = best
                 new.steps.removeSubrange(at..<min(at + size, best.steps.count))
                 tries += 1

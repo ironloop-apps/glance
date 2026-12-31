@@ -170,11 +170,11 @@ final class Net {
         for f in pending { f.cancel() }
     }
 
-    /// Waits briefly for spawned async store tasks to reach `condition` (up to `maxWaitMs`).
-    func waitUntil(maxWaitMs: Int = 25, _ condition: () -> Bool) async {
+    /// Waits for spawned async store tasks to reach `condition`, for at most so many turns: by the clock, a busy
+    /// machine would let fewer answers through and tell another story from the same seed.
+    func waitUntil(turns: Int = 250, _ condition: () -> Bool) async {
         if condition() { prune(); return }
-        let deadline = ContinuousClock.now + .milliseconds(maxWaitMs)
-        while !condition(), ContinuousClock.now < deadline {
+        for _ in 0..<turns where !condition() {
             await Task.yield()
             try? await Task.sleep(for: .microseconds(100))
         }

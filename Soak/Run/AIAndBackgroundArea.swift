@@ -62,6 +62,8 @@ final class AIAndBackgroundArea: Area {
         "even", "", ["recaps": true, "second": true, "spoilers": true, "timeline": false]
     )
     private var poolChanges = 0
+    /// The newest pool request answered so far: an older one shows nothing any more.
+    private var poolShownFlightID = 0
     private var expectedFinalBGWork: [String: Bool] = [:]
     private var expectedFinalBGMode = "even"
     private var expectedFinalBGFirst = ""
@@ -166,6 +168,7 @@ final class AIAndBackgroundArea: Area {
         expectedAIAccounts = serverAccounts
         expectedBGState = (serverBGMode, serverBGFirst, serverBGWork)
         poolChanges = 0
+        poolShownFlightID = 0
 
         net.autoRespond = { [weak self] f in
             guard let self else { return .failure(CancellationError()) }
@@ -640,7 +643,8 @@ final class AIAndBackgroundArea: Area {
         if flight.method == "GET", flight.path == "/api/v1/bookpool" {
             let snap = poolSnapshots[flight.id]
             let isOlder = snap?.older ?? olderServer
-            let stale = snap.map { $0.changes < poolChanges } ?? false
+            let stale = flight.id < poolShownFlightID || snap.map { $0.changes < poolChanges } ?? false
+            if !stale { poolShownFlightID = flight.id }
             let beforePool = pool.pool
             let explicitTask = flight.tag.flatMap { explicitLoadTasks.removeValue(forKey: $0) }
             if isOlder {
@@ -708,8 +712,9 @@ final class AIAndBackgroundArea: Area {
     }
 
     private func settleNewFollowUps(excluding existingIDs: Set<Int>, until done: () -> Bool) async {
-        let deadline = ContinuousClock.now + .milliseconds(30)
-        while !done(), ContinuousClock.now < deadline {
+        var turns = 0
+        while !done(), turns < 300 {
+            turns += 1
             for f in net.flights where !existingIDs.contains(f.id) && !f.isSettled {
                 f.resume(with: autoReply(f))
             }

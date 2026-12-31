@@ -483,9 +483,10 @@ final class ProblemsArea: Area {
     }
 
     private func settleNewFollowUps(excluding existingIDs: Set<Int>, drainProblemQuietly: Bool = false, until done: () -> Bool) async {
-        let deadline = ContinuousClock.now + .milliseconds(30)
+        var turns = 0
         var quietRounds = 0
-        while ContinuousClock.now < deadline {
+        while turns < 300 {
+            turns += 1
             var didWork = false
             for f in net.flights where !existingIDs.contains(f.id) && !f.isSettled {
                 if drainProblemQuietly || f.path != "/api/v1/house/problem" || !done() {
