@@ -988,6 +988,7 @@ final class EveryButtonTests: XCTestCase {
         launch()
         title("2 problems")
         var found: [String] = []
+        var bare = 0
         for name in ["Home", "Actions", "Watch", "AI"] {
             tab(name)
             sleep(1)
@@ -1002,11 +1003,29 @@ final class EveryButtonTests: XCTestCase {
                 // On a phone the long AI page gives contrast reports without an element, so what lies behind the glass
                 // can't be told apart. The iPad names every text of the same page in the same colours, and must pass.
                 if name == "AI", issue.auditType == .contrast, label == "-", UIDevice.current.userInterfaceIdiom == .phone { return true }
+                // Two short numbers on their own, "2%" and "1%". Whatever is told of them, it says so; that they are
+                // read out in full is checked below.
+                if line == "AI: Potentially inaccessible text [-]", bare < 2 { bare += 1; return true }
                 if !Self.accepted.contains(where: { line.contains($0) }) { found.append(line) }
                 return true
             }
         }
         XCTAssertEqual(found, [])
+    }
+
+    /// The numbers stand alone on the screen, but not for VoiceOver.
+    func testLimitsAreReadInFull() {
+        launch()
+        tab("AI")
+        see("Gemini Pro")
+        for (account, limit, used, resets) in [("Gemini Pro", "5 hours", 4, true), ("Gemini Pro", "Week", 18, true), ("Gemini trial", "5 hours", 0, false),
+                                               ("Your Claude plan", "Week", 91, true), ("Claude in Gemini Pro", "5 hours", 2, false), ("Claude in Gemini Pro", "Week", 1, false)] {
+            let one = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "\(account), \(limit) limit")).firstMatch
+            if !one.waitForExistence(timeout: 3) { app.swipeUp() }
+            XCTAssertTrue(one.waitForExistence(timeout: 5), "\(account), \(limit)")
+            let words = one.value as? String ?? ""
+            XCTAssertTrue(words.hasPrefix("\(used)% used") && words.contains("Resets") == resets, "\(account), \(limit): \(words)")
+        }
     }
 
     /// Looked at and fine; anything not listed fails the test.
