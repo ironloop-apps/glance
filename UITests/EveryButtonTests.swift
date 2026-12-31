@@ -928,13 +928,16 @@ final class EveryButtonTests: XCTestCase {
     }
 
     func testProbeAudit() throws {
-        for n in 0...5 {
+        for n in 6...10 {
             launch("", ["-probe", "\(n)"])
             tab("AI"); see("Gemini Pro"); sleep(1)
             snap("probe-\(n)")
             try app.performAccessibilityAudit(for: [.sufficientElementDescription, .elementDetection]) { issue in
                 print("PROBE \(n): \(issue.compactDescription) | \(issue.detailedDescription) | \(issue.element.map { "\($0.frame) \($0.exists ? $0.label : "?")" } ?? "no element")".replacingOccurrences(of: "\n", with: " "))
                 return true
+            }
+            for e in app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '5 hours' OR value CONTAINS '% used' OR label CONTAINS '% used'")).allElementsBoundByIndex.prefix(4) {
+                print("PROBE \(n) READS: \(e.elementType.rawValue) [\(e.label)] [\(e.value as? String ?? "")]".replacingOccurrences(of: "\n", with: " / "))
             }
             print("PROBE \(n): end")
         }

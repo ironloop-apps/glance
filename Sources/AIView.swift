@@ -252,8 +252,25 @@ private struct QuotaMeter: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .accessibilityElement(children: .ignore)
+        .modifier(ProbeWay(words: [account, "\(quota.label) limit", "\(percent) used", resets].compactMap { $0 }.joined(separator: ", ")))
+    }
+
+    var old: some View {
+        VStack {}
         .accessibilityLabel([account, "\(quota.label) limit"].compactMap { $0 }.joined(separator: ", "))
         .accessibilityValue([probe == 4 ? percent : "\(percent) used", resets].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+private struct ProbeWay: ViewModifier {
+    let words: String
+    func body(content: Content) -> some View {
+        switch probe {
+        case 6: content.accessibilityElement(children: .combine)
+        case 7: content.accessibilityElement(children: .contain)
+        case 8: content.accessibilityElement(children: .combine).accessibilityLabel(words)
+        case 9: content.accessibilityRepresentation { Text(words) }
+        default: content.accessibilityElement(children: .ignore).accessibilityLabel(words)
+        }
     }
 }
