@@ -329,7 +329,8 @@ final class EveryButtonTests: XCTestCase {
         // it grows into place first
         Thread.sleep(forTimeInterval: 1.5)
         let frame = item.frame
-        var darkest: [Int] = []
+        var darkest: [Int] = [], changed: [Int] = []
+        var first: [UInt8]?
         let end = Date().addingTimeInterval(12)
         while Date() < end {
             let screen = XCUIScreen.main.screenshot().image
@@ -343,9 +344,15 @@ final class EveryButtonTests: XCTestCase {
                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
                     .map { $0.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height)) } != nil
             }
-            if drawn { darkest.append(Int(pixels.min() ?? 255)) }
+            guard drawn else { continue }
+            darkest.append(Int(pixels.min() ?? 255))
+            if let first, first.count == pixels.count {
+                changed.append(zip(first, pixels).count { abs(Int($0) - Int($1)) > 8 })
+            } else {
+                first = pixels
+            }
         }
-        print("MENU darkest of \(darkest.count) pictures: \(darkest)")
+        print("MENU darkest of \(darkest.count) pictures: \(darkest), changed pixels: \(changed)")
         XCTAssertGreaterThan(darkest.count, 20, line: line)
         XCTAssertLessThan((darkest.max() ?? 255) - (darkest.min() ?? 0), 3, "the open menu was rebuilt", line: line)
     }
@@ -397,6 +404,7 @@ final class EveryButtonTests: XCTestCase {
         XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 5))
         let open = remove.allElementsBoundByIndex.last(where: \.isHittable)
         XCTAssertNotNil(open)
+        snap("menu-while-running")
         if let open { staysStill(open) }
         open?.tap()
         XCTAssertTrue(any("Pause filtering 5 min").waitForNonExistence(timeout: 5))
