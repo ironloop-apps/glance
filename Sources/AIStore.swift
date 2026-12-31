@@ -46,8 +46,8 @@ final class AIStore {
     @MainActor @discardableResult
     func load() async -> Bool {
         guard server.isConfigured else { return false }
+        let before = confirmations, number = order.ask()
         do {
-            let before = confirmations, number = order.ask()
             let now = try await server.client.ai()
             guard before == confirmations, order.isNews(number) else { return true }
             status = now
@@ -61,7 +61,7 @@ final class AIStore {
             unsupported = true
             return true
         } catch {
-            if !isCancellation(error) { loadError = error.localizedDescription }
+            if !isCancellation(error), order.isCurrent(number) { loadError = error.localizedDescription }
             return false
         }
     }

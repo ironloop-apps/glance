@@ -14,6 +14,7 @@ final class BookPoolStore {
     private var refusedOn: Bool?
     /// Counts changes: an answer asked for before one is out of date.
     private var changes = 0
+    private var order = InOrder()
 
     private let server: Connection
 
@@ -29,14 +30,16 @@ final class BookPoolStore {
     @MainActor @discardableResult
     func load() async -> Bool {
         guard server.isConfigured else { return false }
-        let before = changes
+        let before = changes, number = order.ask()
         do {
             let now = try await server.client.bookPool()
             guard before == changes else { return false }
+            guard order.isNews(number) else { return true }
             take(now)
             return true
         } catch APIError.server(404, _) {
             guard before == changes else { return false }
+            guard order.isNews(number) else { return true }
             pool = nil
             return true
         } catch {

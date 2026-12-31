@@ -17,4 +17,7 @@ struct InOrder {
         shown = number
         return true
     }
+
+    /// Whether a failure still says something: one asked for before the answer that is shown is old news too.
+    func isCurrent(_ number: Int) -> Bool { number > shown }
 }

@@ -39,8 +39,8 @@ final class ServicesStore {
     @MainActor
     func load() async {
         guard server.isConfigured else { return }
+        let number = order.ask()
         do {
-            let number = order.ask()
             let list = try await server.client.services()
             // the server answers even when it cannot see its services
             if let why = list.error, !why.isEmpty, list.services.isEmpty { throw APIError.transport(why.asSentence) }
@@ -49,7 +49,7 @@ final class ServicesStore {
             stale = nil
             if order.isNews(number) { state = .loaded(list.services) }
         } catch {
-            if isCancellation(error) { return }
+            if isCancellation(error) || !order.isCurrent(number) { return }
             // keep showing what we have; only an empty screen becomes an error
             consecutiveFailures += 1
             if case .loaded = state {

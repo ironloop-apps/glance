@@ -438,6 +438,8 @@ final class HomeFeatureTests: XCTestCase {
         let first = order.ask(), second = order.ask()
         XCTAssertTrue(order.isNews(second))
         XCTAssertFalse(order.isNews(first))
+        XCTAssertFalse(order.isCurrent(first))
+        XCTAssertTrue(order.isCurrent(order.ask()))
         XCTAssertTrue(order.isNews(order.ask()))
     }
 }

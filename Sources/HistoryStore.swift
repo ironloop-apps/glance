@@ -19,8 +19,8 @@ final class HistoryStore {
     @MainActor @discardableResult
     func load() async -> Bool {
         guard server.isConfigured else { return false }
+        let number = order.ask()
         do {
-            let number = order.ask()
             let history = try await server.client.homeHistory(days: 7)
             guard order.isNews(number) else { return true }
             events = history.events
@@ -35,7 +35,7 @@ final class HistoryStore {
             loaded = true
             return true
         } catch {
-            if !isCancellation(error) { loadError = error.localizedDescription }
+            if !isCancellation(error), order.isCurrent(number) { loadError = error.localizedDescription }
             return false
         }
     }

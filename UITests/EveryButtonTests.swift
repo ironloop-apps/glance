@@ -388,6 +388,20 @@ final class EveryButtonTests: XCTestCase {
         see("Running")
     }
 
+    /// Its progress is asked for every second or two, and every tile shows whether something runs.
+    func testAMenuStaysStillWhileSomethingRuns() {
+        launch("healthy,running")
+        see("Run backup now")
+        button("Pause filtering 5 min", contains: true).press(forDuration: 1.2)
+        let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove from Home"))
+        XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 5))
+        let open = remove.allElementsBoundByIndex.last(where: \.isHittable)
+        XCTAssertNotNil(open)
+        if let open { staysStill(open) }
+        open?.tap()
+        XCTAssertTrue(any("Pause filtering 5 min").waitForNonExistence(timeout: 5))
+    }
+
     func testARunStartedElsewhere() {
         launch("healthy,running")
         see("Run backup now")

@@ -105,8 +105,8 @@ final class BackgroundStore {
     @MainActor @discardableResult
     func load() async -> Bool {
         guard server.isConfigured else { return false }
+        let before = confirmations, number = order.ask()
         do {
-            let before = confirmations, number = order.ask()
             let now = try await server.client.background()
             guard before == confirmations, order.isNews(number) else { return true }
             work = now
@@ -121,7 +121,7 @@ final class BackgroundStore {
             tracker.reset()
             return true
         } catch {
-            if !isCancellation(error) { loadError = error.localizedDescription }
+            if !isCancellation(error), order.isCurrent(number) { loadError = error.localizedDescription }
             return false
         }
     }
