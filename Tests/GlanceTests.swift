@@ -25,7 +25,7 @@ final class GlanceTests: XCTestCase {
     func testSeveralSignInsOfOneAI() async throws {
         let ai = try await AppSettings.shared.client.ai()
         let gemini = try XCTUnwrap(ai.choices.first { $0.id == "gemini" })
-        XCTAssertEqual(gemini.severalAccounts.map { $0.state() }, ["Answering", "Switched off", "Ready"])
+        XCTAssertEqual(gemini.severalAccounts.map { $0.state() }, ["Ready", "Switched off", "Ready"])
         XCTAssertEqual(gemini.severalAccounts.map(\.quotas.count), [2, 2, 2])
         XCTAssertTrue(ai.choices.filter { $0.id == "local" }.allSatisfy(\.severalAccounts.isEmpty), "one without accounts shows as before")
         XCTAssertEqual(ai.choices.first { $0.id == "claude" }?.severalAccounts.map(\.label), ["Your Claude plan"], "one account with a switch")
@@ -55,6 +55,29 @@ final class GlanceTests: XCTestCase {
         XCTAssertTrue(store.isOn(pro, of: after))
         XCTAssertNotNil(store.accountRefusals["gemini/pro"])
         XCTAssertNil(store.accountRefusals["pro"], "never another provider's account of the same name")
+    }
+
+    func testOneAccountIsChosen() async throws {
+        let store = AIStore()
+        await store.load()
+        let gemini = try XCTUnwrap(store.status?.choices.first { $0.id == "gemini" })
+        XCTAssertTrue(gemini.choosesAccounts)
+        XCTAssertFalse(try XCTUnwrap(store.status?.choices.first { $0.id == "claude" }).choosesAccounts, "one account: its card's own button")
+        func account(_ id: String) throws -> AIAccount { try XCTUnwrap(gemini.severalAccounts.first { $0.key == id }) }
+        store.use(gemini, account: try account("trial"))
+        XCTAssertEqual(store.switching, "gemini/trial")
+        store.use(gemini, account: try account("pro"))
+        XCTAssertEqual(store.switching, "gemini/trial", "one at a time")
+        try await wait("switched") { store.switching == nil }
+        XCTAssertTrue(store.isInUse("gemini", "trial"))
+        XCTAssertFalse(store.isInUse("gemini", "pro"))
+        XCTAssertEqual(store.status?.active?.severalAccounts.map { $0.state() }, ["Ready", "Answering", "Ready"], "and it is switched on")
+        // within the same assistant, and refused
+        store.use(gemini, account: try account("pro-claude"))
+        try await wait("refused") { store.switching == nil }
+        XCTAssertEqual(store.refusals["gemini/pro-claude"], "Its limit is used up.")
+        XCTAssertNil(store.refusals["gemini"])
+        XCTAssertTrue(store.isInUse("gemini", "trial"), "the old one keeps answering")
     }
 
     func testSampleAnswersDecode() async throws {

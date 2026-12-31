@@ -8,10 +8,10 @@ final class AIStore {
     /// Older servers have no such endpoint.
     private(set) var unsupported = false
 
-    /// The provider being tested right now, and since when.
+    /// The provider being tested right now, or the slot of its account, and since when.
     private(set) var switching: String?
     private(set) var switchingSince = Date()
-    /// Why the last switch to a provider did not happen, by provider.
+    /// Why the last switch to a provider did not happen, by provider or slot.
     private(set) var refusals: [String: String] = [:]
     /// Providers where the answer dropped and polling couldn't reach the server.
     private(set) var unconfirmed: Set<String> = []
@@ -53,6 +53,9 @@ final class AIStore {
             status = now
             // switched from somewhere else after all
             refusals[now.provider] = nil
+            if let choice = now.active {
+                for account in choice.severalAccounts where account.inUse { refusals[Self.slot(account, of: choice)] = nil }
+            }
             unconfirmed = []
             loadError = nil
             unsupported = false
@@ -67,40 +70,47 @@ final class AIStore {
     }
 
     /// The old provider keeps answering, and stays marked, until the server says
-    /// the new one works.
+    /// the new one works. With an account, that one is to answer first.
     @MainActor
-    func use(_ choice: AIChoice) {
-        guard switching == nil, status?.provider != choice.id else { return }
-        switching = choice.id
+    func use(_ choice: AIChoice, account: AIAccount? = nil) {
+        guard switching == nil, !isInUse(choice.id, account?.key) else { return }
+        let name = account.map { Self.slot($0, of: choice) } ?? choice.id
+        switching = name
         switchingSince = Date()
         refusals = [:]
         unconfirmed = []
         Task {
             defer { switching = nil }
             do {
-                status = try await server.client.useAI(provider: choice.id)
+                status = try await server.client.useAI(provider: choice.id, account: account?.key)
                 confirmations += 1
                 loadError = nil
                 switched += 1
             } catch APIError.transport(let message, let code) {
                 if code?.isOffline == true {
-                    refuse(choice, message)
+                    refuse(name, message)
                     return
                 }
                 // the phone lost the answer, which says nothing about the switch
-                switch await confirmed(choice.id) {
+                switch await confirmed(choice.id, account?.key) {
                 case .switched:
                     switched += 1
                 case .rejected:
-                    refuse(choice, "The connection dropped before the server answered.")
+                    refuse(name, "The connection dropped before the server answered.")
                 case .unconfirmed:
-                    unconfirmed.insert(choice.id)
+                    unconfirmed.insert(name)
                     refused += 1
                 }
             } catch {
-                refuse(choice, error.localizedDescription)
+                refuse(name, error.localizedDescription)
             }
         }
+    }
+
+    /// Whether this provider answers now, and with this account where one is named.
+    func isInUse(_ provider: String, _ account: String?) -> Bool {
+        guard let active = status?.active, active.id == provider else { return false }
+        return account == nil || active.severalAccounts.contains { $0.key == account && $0.inUse }
     }
 
     /// The server names accounts within their provider: two providers may both have a "personal".
@@ -143,14 +153,14 @@ final class AIStore {
 
     /// Asks who is active until the test must be over.
     @MainActor
-    private func confirmed(_ id: String) async -> Confirmation {
+    private func confirmed(_ id: String, _ account: String?) async -> Confirmation {
         let deadline = switchingSince.addingTimeInterval(confirmTimeout)
         let settledBy = switchingSince.addingTimeInterval(serverTimeout)
         var answeredAfterSettle = false
         while true {
             let checkTime = Date()
             if await load() {
-                if status?.provider == id { return .switched }
+                if isInUse(id, account) { return .switched }
                 if checkTime >= settledBy { answeredAfterSettle = true }
             }
             if Date() >= deadline { break }
@@ -160,8 +170,11 @@ final class AIStore {
     }
 
     @MainActor
-    private func refuse(_ choice: AIChoice, _ why: String) {
-        refusals[choice.id] = why.asSentence
+    private func refuse(_ name: String, _ why: String) {
+        // the page says so itself
+        let said = "Nothing was changed: "
+        let text = why.hasPrefix(said) ? String(why.dropFirst(said.count)) : why
+        refusals[name] = (text.prefix(1).uppercased() + text.dropFirst()).asSentence
         refused += 1
     }
 }

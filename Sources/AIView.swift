@@ -162,7 +162,6 @@ private struct AIChoiceCard: View {
     let store: AIStore
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var timerWidth: CGFloat = 56
 
     private var inUse: Bool { active?.id == choice.id }
     private var testing: Bool { store.switching == choice.id && !inUse }
@@ -218,28 +217,10 @@ private struct AIChoiceCard: View {
         if inUse {
             Label { Text("In use") } icon: { Image(systemName: "checkmark").foregroundStyle(.green) }
                 .font(.subheadline.weight(.semibold))
-        } else if testing {
-            HStack(spacing: 10) {
-                Text(store.switchingSince, style: .timer)
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: timerWidth, alignment: .trailing)
-                ProgressView()
-            }
-        } else if choice.available {
-            let retried = store.refusals[choice.id] != nil || store.unconfirmed.contains(choice.id)
-            Button(retried ? "Try again" : "Use") { store.use(choice) }
-                .fontWeight(.semibold)
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .disabled(store.switching != nil)
-                .accessibilityLabel(retried ? "Try again with \(choice.label)" : "Use \(choice.label)")
-                // Voice Control: what is written on it works too
-                .accessibilityInputLabels(retried
-                    ? ["Try again", "Try again with \(choice.label)"] : ["Use \(choice.label)", "Use"])
-        } else {
+        } else if !choice.available, !testing {
             Text("Not available").font(.subheadline).foregroundStyle(.secondary)
+        } else if !choice.choosesAccounts {
+            UseControl(label: choice.label, name: choice.id, store: store) { store.use(choice) }
         }
     }
 
@@ -250,19 +231,7 @@ private struct AIChoiceCard: View {
 
     @ViewBuilder
     private var messages: some View {
-        if testing {
-            Text("Testing \(choice.label) first. This can take a minute; \(keepsAnswering) keeps answering until then.")
-                .font(.subheadline)
-        }
-        if !inUse, let refusal = store.refusals[choice.id] {
-            Text("Not switched. \(refusal) \(keepsAnswering) is still answering.")
-                .font(.subheadline)
-                .foregroundStyle(.red)
-        } else if !inUse, store.unconfirmed.contains(choice.id) {
-            Text("Couldn't confirm the switch. Refresh to check which AI is in use.")
-                .font(.subheadline)
-                .foregroundStyle(.orange)
-        }
+        if !inUse { UseNews(label: choice.label, name: choice.id, keepsAnswering: keepsAnswering, store: store) }
         if !choice.available {
             if let detail = choice.detail, !detail.isEmpty {
                 Text(detail).font(.subheadline).foregroundStyle(inUse ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
@@ -275,20 +244,106 @@ private struct AIChoiceCard: View {
     }
 }
 
+/// The button that lets a provider or one of its accounts answer, or how long its test runs.
+private struct UseControl: View {
+    let label: String
+    /// What the store calls it: the provider, or the account's slot.
+    let name: String
+    let store: AIStore
+    let use: () -> Void
+
+    @ScaledMetric(relativeTo: .subheadline) private var timerWidth: CGFloat = 56
+
+    var body: some View {
+        if store.switching == name {
+            HStack(spacing: 10) {
+                Text(store.switchingSince, style: .timer)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: timerWidth, alignment: .trailing)
+                ProgressView()
+            }
+        } else {
+            let retried = store.refusals[name] != nil || store.unconfirmed.contains(name)
+            Button(retried ? "Try again" : "Use", action: use)
+                .fontWeight(.semibold)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .fixedSize()
+                .disabled(store.switching != nil)
+                .accessibilityLabel(retried ? "Try again with \(label)" : "Use \(label)")
+                // Voice Control: what is written on it works too
+                .accessibilityInputLabels(retried
+                    ? ["Try again", "Try again with \(label)"] : ["Use \(label)", "Use"])
+        }
+    }
+}
+
+/// What became of the last try to let it answer.
+private struct UseNews: View {
+    let label: String
+    let name: String
+    let keepsAnswering: String
+    let store: AIStore
+
+    var body: some View {
+        if store.switching == name {
+            Text("Testing \(label) first. This can take a minute; \(keepsAnswering) keeps answering until then.")
+                .font(.subheadline)
+        } else if let refusal = store.refusals[name] {
+            Text("Not switched. \(refusal) \(keepsAnswering) is still answering.")
+                .font(.subheadline)
+                .foregroundStyle(.red)
+        } else if store.unconfirmed.contains(name) {
+            Text("Couldn't confirm the switch. Refresh to check which AI is in use.")
+                .font(.subheadline)
+                .foregroundStyle(.orange)
+        }
+    }
+}
+
 /// One sign-in of a provider that has several: its switch, what it is doing, and its limits.
 private struct AccountRows: View {
     let account: AIAccount
     let choice: AIChoice
     let store: AIStore
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var slot: String { AIStore.slot(account, of: choice) }
+    private var inUse: Bool { store.isInUse(choice.id, account.key) }
+    /// The account that answers now, or the provider where it has just one.
+    private var keepsAnswering: String {
+        guard let active = store.status?.active else { return "The current one" }
+        return active.severalAccounts.first(where: \.inUse)?.label ?? active.label
+    }
+
     private var stateColor: AnyShapeStyle { account.signedIn ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if account.key != nil {
-                Toggle(isOn: Binding(get: { store.isOn(account, of: choice) }, set: { store.turn(account, of: choice, on: $0) })) { words }
-                    .tint(choice.color)
-                    .disabled(!store.turning.isEmpty)
+                if account.canUse == true {
+                    let large = typeSize.isAccessibilitySize
+                    let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
+                        words
+                        if !large { Spacer(minLength: 0) }
+                        HStack(spacing: 12) {
+                            if inUse {
+                                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.green)
+                                    .accessibilityHidden(true) // the words say it
+                            } else {
+                                UseControl(label: account.label, name: slot, store: store) { store.use(choice, account: account) }
+                            }
+                            onOff { Text(account.label) }.labelsHidden()
+                        }
+                    }
+                    if !inUse { UseNews(label: account.label, name: slot, keepsAnswering: keepsAnswering, store: store) }
+                } else {
+                    onOff { words }
+                }
             } else {
                 words.accessibilityElement(children: .combine)
             }
@@ -300,6 +355,12 @@ private struct AccountRows: View {
                 }
             }
         }
+    }
+
+    private func onOff(@ViewBuilder _ label: () -> some View) -> some View {
+        Toggle(isOn: Binding(get: { store.isOn(account, of: choice) }, set: { store.turn(account, of: choice, on: $0) }), label: label)
+            .tint(choice.color)
+            .disabled(!store.turning.isEmpty)
     }
 
     private var words: some View {

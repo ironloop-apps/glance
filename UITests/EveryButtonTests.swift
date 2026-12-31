@@ -507,13 +507,13 @@ final class EveryButtonTests: XCTestCase {
         snap("ai")
         button("Use Claude").tap()
         see("Testing Claude first")
-        XCTAssertFalse(app.buttons["Use Gemini"].isEnabled, "one switch at a time")
+        XCTAssertFalse(app.buttons["Use Gemini Pro"].isEnabled, "one switch at a time")
         snap("ai-testing")
         see("Not switched. The test question timed out.", 12)
         snap("ai-refused")
-        button("Use Gemini").tap()
+        button("Use Gemini Pro").tap()
         XCTAssertTrue(app.buttons["Use Local"].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.buttons["Use Gemini"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Use Gemini Pro"].waitForNonExistence(timeout: 5))
         gone("Not switched")
         snap("ai-switched")
     }
@@ -529,11 +529,27 @@ final class EveryButtonTests: XCTestCase {
         becomes(trial, "value == '1'", "on")
         gone("Switched off")
         snap("ai-account-on")
-        let pro = kindSwitch("Answering")
+        let pro = kindSwitch("Gemini Pro")
         flip(pro)
         see("Couldn't save the switch")
         becomes(pro, "value == '1'", "back on: the server said no")
         snap("ai-account-refused")
+    }
+
+    func testUseOneAccount() {
+        launch("healthy")
+        tab("AI")
+        reach(app.buttons["Use Gemini trial"], "the trial's button").tap()
+        see("Testing Gemini trial first")
+        XCTAssertFalse(app.buttons["Use Gemini Pro"].isEnabled, "one at a time")
+        snap("ai-account-testing")
+        see("Answering", 12)
+        XCTAssertTrue(app.buttons["Use Gemini trial"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(kindSwitch("Gemini trial").value as? String, "1", "choosing it switches it on")
+        snap("ai-account-used")
+        reach(app.buttons["Use Claude in Gemini Pro"], "the third one's button").tap()
+        see("Not switched. Its limit is used up. Gemini trial is still answering.", 12)
+        snap("ai-account-not-used")
     }
 
     /// Scrolls until it is there: a list makes only the rows near the screen.
@@ -657,7 +673,7 @@ final class EveryButtonTests: XCTestCase {
     func testBackgroundShareAndOlderServer() {
         launch("healthy")
         tab("AI")
-        button("Use Gemini").tap()
+        button("Use Gemini Pro").tap()
         XCTAssertTrue(app.buttons["Use Local"].waitForExistence(timeout: 12))
         reach(any("71%", contains: true), "the share of 5 hours")
         see("240 answers, 31 for everything else")

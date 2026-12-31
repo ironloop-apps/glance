@@ -73,7 +73,17 @@ actor SampleServer {
             guard body["provider"] as? String != "claude" else {
                 return json(["error": "the test question timed out"], code: 409)
             }
+            // and this account's limit is used up
+            if body["account"] as? String == "pro-claude" { return json(["error": "Nothing was changed: its limit is used up"], code: 409) }
             ai["provider"] = body["provider"]
+            ai["choices"] = (ai["choices"] as? [Object] ?? []).map { choice in
+                var choice = choice
+                let chosen = choice["id"] as? String == body["provider"] as? String ? body["account"] as? String ?? "pro" : ""
+                choice["accounts"] = (choice["accounts"] as? [Object])?.map { account in
+                    account["id"] as? String == chosen ? account.merging(["on": true, "inUse": true]) { $1 } : account.merging(["inUse": false]) { $1 }
+                }
+                return choice
+            }
             return json(ai)
         case ("POST", "/api/v1/ai/account"):
             try await pause(0.8)
