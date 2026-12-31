@@ -927,6 +927,19 @@ final class EveryButtonTests: XCTestCase {
         snap("watch-detail-large")
     }
 
+    func testProbeAudit() throws {
+        for n in 0...5 {
+            launch("", ["-probe", "\(n)"])
+            tab("AI"); see("Gemini Pro"); sleep(1)
+            snap("probe-\(n)")
+            try app.performAccessibilityAudit(for: [.sufficientElementDescription, .elementDetection]) { issue in
+                print("PROBE \(n): \(issue.compactDescription) | \(issue.detailedDescription) | \(issue.element.map { "\($0.frame) \($0.exists ? $0.label : "?")" } ?? "no element")".replacingOccurrences(of: "\n", with: " "))
+                return true
+            }
+            print("PROBE \(n): end")
+        }
+    }
+
     /// A little larger than usual: still no accessibility size, but nothing fits beside each other as easily.
     func testSomewhatLargerText() {
         for (size, name) in [("XL", "xl"), ("XXXL", "xxxl")] {

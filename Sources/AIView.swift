@@ -154,6 +154,8 @@ private extension AIAccount {
 }
 
 /// The accounts, held and dragged into the order they are to be asked.
+let probe = UserDefaults.standard.integer(forKey: "probe")
+
 private struct AccountsSection: View {
     let store: AIStore
 
@@ -185,7 +187,7 @@ private struct AccountRow: View {
     /// Beside each other only where every line of them fits, so that the rows look alike.
     private var columns: Int { typeSize.isAccessibilitySize || width == .compact && typeSize > .large ? 1 : 2 }
     private var state: String {
-        if account.inUse, on, let today = account.today, today > 0 { return "Answering now, \(today) today" }
+        if probe != 1, account.inUse, on, let today = account.today, today > 0 { return "Answering now, \(today) today" }
         return [account.state(), account.answers].compactMap(\.self).joined(separator: ", ")
     }
 
@@ -211,7 +213,7 @@ private struct AccountRow: View {
         }
         .padding(.vertical, 6)
         // the limits start at the edge, and so does the line under them
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .alignmentGuide(.listRowSeparatorLeading) { probe == 5 ? $0[.leading] + 43 : $0[.leading] }
     }
 
     private var words: some View {
@@ -239,12 +241,12 @@ private struct QuotaMeter: View {
     private var percent: String { "\(Int(quota.usedPercent.rounded()))%" }
     private var resets: String? {
         guard let date = quota.resetsAt else { return nil }
-        return date > Date() ? "Resets \(DateText.ahead(date))" : "Resets any moment"
+        return date > Date() ? "Resets \(probe == 3 ? DateText.inline(date) : DateText.ahead(date))" : "Resets any moment"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Meter(label: quota.label, fraction: quota.fraction, value: percent, tint: tint, warnAt: 0.85, criticalAt: 1)
+            Meter(label: quota.label, fraction: quota.fraction, value: probe == 2 ? percent + " used" : percent, tint: tint, warnAt: 0.85, criticalAt: 1)
             if let resets {
                 Text(resets).font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -252,6 +254,6 @@ private struct QuotaMeter: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([account, "\(quota.label) limit"].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityValue(["\(percent) used", resets].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue([probe == 4 ? percent : "\(percent) used", resets].compactMap { $0 }.joined(separator: ", "))
     }
 }

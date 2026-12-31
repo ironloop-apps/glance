@@ -16,7 +16,7 @@ xcodebuild test -project HomelabGlance.xcodeproj -scheme HomelabGlance \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
   > "$OUT/test.log" 2>&1
 status=$?
-grep -E "error:|warning: .*(deprecat|main actor|Sendable)|Test Case .*(passed|failed)|Executed [0-9]+ test|AUDIT" "$OUT/test.log" \
+grep -E "error:|warning: .*(deprecat|main actor|Sendable)|Test Case .*(passed|failed)|Executed [0-9]+ test|AUDIT|PROBE" "$OUT/test.log" \
   | sed 's#/Users/runner/work/[^ ]*/##' | sort -u | head -250
 tail -n 15 "$OUT/test.log"
 scripts/export-shots.sh "$OUT/Test.xcresult" "$OUT/shots" > /dev/null || true
