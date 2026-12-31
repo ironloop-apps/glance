@@ -82,7 +82,7 @@ struct ProblemView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(subject.name)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await store.load(subject, manualRefresh: true) }
+        .pullToRefresh { await store.load(subject, manualRefresh: true) }
         .refreshShortcut { await store.load(subject, manualRefresh: true) }
         .task(id: subject) { await store.load(subject) }
         .onChange(of: store.unsupported) { _, unsupported in

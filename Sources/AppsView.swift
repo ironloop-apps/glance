@@ -143,7 +143,7 @@ struct AppsView: View {
             }
         }
         .readableList()
-        .refreshable { await store.load() }
+        .pullToRefresh { await store.load() }
         .refreshShortcut { await store.load() }
         .autoRefresh(every: .seconds(60)) { await store.load() }
     }
@@ -234,7 +234,7 @@ struct BuildsView: View {
         .readableList()
         .navigationTitle(app.name)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .pullToRefresh { await load() }
         .refreshShortcut { await load() }
         // coming back from another tab must not fetch, or drop, the pages already here
         .task { if builds.isEmpty { await load() } }

@@ -262,7 +262,7 @@ struct WatchNextView: View {
                 }
             }
         }
-        .refreshable { await store.load() }
+        .pullToRefresh { await store.load() }
         .refreshShortcut { await store.load() }
         .autoRefresh(every: .seconds(120)) { await store.load() }
         .sheet(item: $store.detail) { WatchDetailSheet(detail: $0, store: store) }

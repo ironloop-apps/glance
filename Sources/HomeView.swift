@@ -108,7 +108,7 @@ struct HomeView: View {
                 .padding(.bottom)
                 .frame(maxWidth: .infinity)
             }
-            .refreshable { await refresh() }
+            .pullToRefresh { await refresh() }
         } else if let problem = status.problem {
             ContentUnavailableView {
                 Label(status.keyRefused ? "The server refused the key"

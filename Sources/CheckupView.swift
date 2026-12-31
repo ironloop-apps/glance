@@ -77,7 +77,7 @@ struct CheckupView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("App check-up")
-        .refreshable { await store.load() }
+        .pullToRefresh { await store.load() }
         .refreshShortcut { await store.load() }
         .autoRefresh(every: .seconds(30)) {
             await store.load()
@@ -308,7 +308,7 @@ struct FindingView: View {
         .readableList()
         .navigationTitle(finding?.place ?? "Finding")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable {
+        .pullToRefresh {
             await store.load()
             await store.loadDetail(id)
         }

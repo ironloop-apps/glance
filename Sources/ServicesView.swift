@@ -28,7 +28,7 @@ struct ServicesView: View {
         .readableList()
         .navigationTitle("Services")
         .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search services")
-        .refreshable { await store.load() }
+        .pullToRefresh { await store.load() }
         .refreshShortcut { await store.load() }
         .searchShortcut($searching)
         .autoRefresh(every: .seconds(15)) { await store.load() }
@@ -229,7 +229,7 @@ struct ServiceScreen: View {
         .readableList()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await store.load() }
+        .pullToRefresh { await store.load() }
         .refreshShortcut { await store.load() }
         .autoRefresh(every: .seconds(15)) { await store.load() }
     }

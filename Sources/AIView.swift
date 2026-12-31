@@ -74,7 +74,7 @@ struct AIView: View {
             case .finding(let id): FindingView(id: id, store: checkup)
             }
         }
-        .refreshable { await loadBoth() }
+        .pullToRefresh { await loadBoth() }
         .refreshShortcut { await loadBoth() }
         .autoRefresh(every: .seconds(60)) {
             await store.load()

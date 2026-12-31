@@ -47,7 +47,7 @@ struct ActionsView: View {
         }
         .readableList()
         .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search actions")
-        .refreshable { await store.load() }
+        .pullToRefresh { await store.load() }
         .refreshShortcut { await store.load() }
         .searchShortcut($searching)
     }
@@ -144,7 +144,7 @@ struct ActionGroupView: View {
         }
         .readableList()
         .navigationTitle(name)
-        .refreshable { await store.load() }
+        .pullToRefresh { await store.load() }
         .refreshShortcut { await store.load() }
     }
 }
@@ -264,7 +264,7 @@ struct RunsView: View {
             }
             .readableList()
             .navigationTitle("Recent runs")
-            .refreshable { await store.load() }
+            .pullToRefresh { await store.load() }
             .refreshShortcut { await store.load() }
     }
 }

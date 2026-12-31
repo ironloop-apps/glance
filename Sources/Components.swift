@@ -44,6 +44,10 @@ extension View {
     /// a margin of its own would leave the list out of line with its title.
     func readableList() -> some View { modifier(ReadableList()) }
 
+    /// `refreshable` hands its action down to everything on the page. Given a new one each time the page is
+    /// worked out, all of it is updated, and an open menu there is rebuilt and loses the tap. This one stays the same.
+    func pullToRefresh(_ action: @escaping @MainActor () async -> Void) -> some View { modifier(PullToRefresh(action: action)) }
+
     /// Binds ⌘R while this view is on screen.
     func refreshShortcut(_ action: @escaping () async -> Void) -> some View {
         modifier(ShortcutTrigger(title: "Refresh", key: "r", action: { Task { await action() } }))
@@ -52,6 +56,31 @@ extension View {
     /// Binds ⌘F while this view is on screen.
     func searchShortcut(_ active: Binding<Bool>) -> some View {
         modifier(ShortcutTrigger(title: "Search", key: "f", action: { active.wrappedValue = true }))
+    }
+}
+
+private struct PullToRefresh: ViewModifier {
+    let action: @MainActor () async -> Void
+    @State private var newest = Newest()
+
+    func body(content: Content) -> some View {
+        newest.action = action
+        return content.modifier(Held(newest: newest))
+    }
+
+    /// Not observed: what a pull does is only asked for when it is pulled.
+    @MainActor
+    private final class Newest {
+        var action: @MainActor () async -> Void = {}
+        nonisolated init() {}
+    }
+
+    private struct Held: ViewModifier {
+        let newest: Newest
+
+        func body(content: Content) -> some View {
+            content.refreshable { await newest.action() }
+        }
     }
 }
 
