@@ -479,7 +479,7 @@ private struct ActionTile: View, Equatable {
                 HStack {
                     AreaIcon(symbol: action.symbol, color: action.color)
                     Spacer()
-                    TileIndicator(id: action.id, store: store)
+                    indicator
                 }
                 Spacer(minLength: 14)
                 Text(action.label)
@@ -497,22 +497,16 @@ private struct ActionTile: View, Equatable {
         .contextMenu { ActionMenu(action: action, store: store) }
     }
 
-}
-
-/// Only this session's result: an old check mark would read as "is on". On its own, so that a run
-/// starting or ending anywhere leaves the tile, and its open menu, alone.
-private struct TileIndicator: View {
-    let id: String
-    let store: ActionsStore
-
-    var body: some View {
-        if store.isRunning(id) {
+    /// Only this session's result: an old check mark would read as "is on".
+    @ViewBuilder
+    private var indicator: some View {
+        if store.isRunning(action.id) {
             ProgressView()
-        } else if store.uncertain.contains(id) || store.lost.contains(id) {
+        } else if store.uncertain.contains(action.id) || store.lost.contains(action.id) {
             JobSymbol(state: .unknown)
-        } else if store.errors[id] != nil {
+        } else if store.errors[action.id] != nil {
             JobSymbol(state: .failed)
-        } else if let result = store.results[id] {
+        } else if let result = store.results[action.id] {
             JobSymbol(state: result.state)
         }
     }

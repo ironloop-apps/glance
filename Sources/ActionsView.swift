@@ -183,7 +183,13 @@ struct ActionRow: View, Equatable {
                         .foregroundStyle(.tertiary)
                         .accessibilityLabel("On Home")
                 }
-                RowState(id: action.id, store: store)
+                if store.isRunning(action.id) {
+                    ProgressView()
+                } else {
+                    Image(systemName: "play.fill")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
             }
             // the whole row presses, not just its text
             .frame(minHeight: 44)
@@ -208,22 +214,6 @@ struct ActionRow: View, Equatable {
                 .lineLimit(2)
         } else if let description = action.description, !description.isEmpty {
             Text(description).font(.subheadline).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// On its own, so that a run starting or ending anywhere leaves the row, and its open menu, alone.
-private struct RowState: View {
-    let id: String
-    let store: ActionsStore
-
-    var body: some View {
-        if store.isRunning(id) {
-            ProgressView()
-        } else {
-            Image(systemName: "play.fill")
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
         }
     }
 }

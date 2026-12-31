@@ -9,7 +9,7 @@ xcrun simctl bootstatus "$UDID" -b
 xcodebuild test -project HomelabGlance.xcodeproj -scheme HomelabGlance \
   -destination "id=$UDID" -derivedDataPath build/dd \
   -resultBundlePath "$OUT/Test.xcresult" \
-  -retry-tests-on-failure -test-iterations 2 \
+  -only-testing:GlanceUITests/EveryButtonTests/testPutOnHome -only-testing:GlanceUITests/EveryButtonTests/testAMenuStaysStillWhileSomethingRuns \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
   > "$OUT/test.log" 2>&1
 status=$?

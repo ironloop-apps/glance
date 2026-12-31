@@ -186,8 +186,8 @@ final class ActionsStore {
     @MainActor
     func load() async {
         guard server.isConfigured else { return }
-        let number = order.ask()
         do {
+            let number = order.ask()
             let latest = try await server.client.actions().actions
             // also an old answer says that the server is there
             misses = 0
@@ -201,7 +201,7 @@ final class ActionsStore {
             loaded = true
             loadError = nil
         } catch {
-            if isCancellation(error) || !order.isCurrent(number) { return }
+            if isCancellation(error) { return }
             misses += 1
             let message: String
             if case APIError.server(404, _) = error {
@@ -254,7 +254,7 @@ final class ActionsStore {
         for (action, current) in running {
             guard let tracked = current, unreadableJobs.contains(tracked.id) else { continue }
             if let live = runningByAction[action], live.id == tracked.id {
-                track(live)
+                running.updateValue(live, forKey: action)
                 results[action] = live
             } else if let done = finishedByID[tracked.id] {
                 running.removeValue(forKey: action)
@@ -465,20 +465,13 @@ final class ActionsStore {
         shown = ShownRun(id: id, title: label(for: id))
     }
 
-    /// Written only when it changed: every row and tile reads `running`, and is worked out again, with its open menu.
-    @MainActor
-    private func track(_ job: Job) {
-        if let known = running[job.action], known == job { return }
-        running.updateValue(job, forKey: job.action)
-    }
-
     /// Follows a run that is already in `running` until it ends.
     @MainActor
     private func follow(_ job: Job) async {
         knownJobIDs.insert(job.id)
         do {
             let done = try await settle(job) { [weak self] in
-                self?.track($0)
+                self?.running.updateValue($0, forKey: job.action)
             }
             knownJobIDs.insert(done.id)
             running.removeValue(forKey: job.action)
