@@ -11,15 +11,15 @@ final class AIAndBackgroundArea: Area {
     static let setup = [2]
 
     enum Do: Int, CaseIterable {
-        case loadAll, switchProvider, toggleAccount, setBGMode, toggleBGKind, setBGFirst,
+        case loadAll, moveAccount, toggleAccount, setBGMode, toggleBGKind, setBGFirst,
              togglePool, deliver, toggleOlderServer
     }
 
     static let ops: [Op] = Do.allCases.map { d in
         switch d {
         case .loadAll: Op(name: "loadAll", weight: 12, a: 3, kind: "load")
-        case .switchProvider: Op(name: "switchProvider", weight: 12, a: 3, kind: "provider")
-        case .toggleAccount: Op(name: "toggleAccount", weight: 16, a: 3, kind: "account")
+        case .moveAccount: Op(name: "moveAccount", weight: 14, a: 4, b: 5, kind: "order")
+        case .toggleAccount: Op(name: "toggleAccount", weight: 16, a: 4, kind: "account")
         case .setBGMode: Op(name: "setBGMode", weight: 12, a: 4, kind: "bgMode")
         case .toggleBGKind: Op(name: "toggleBGKind", weight: 20, a: 4, kind: "bgToggle", choosesFirst: true)
         case .setBGFirst: Op(name: "setBGFirst", weight: 8, a: 4, kind: "bgFirst")
@@ -36,8 +36,10 @@ final class AIAndBackgroundArea: Area {
     private var stage: Stage!
 
     // Server state
-    private var serverProvider = "local"
-    private var serverAccounts: [String: Bool] = ["pro": true, "trial": false, "personal": true]
+    private static let accounts = ["gemini/pro", "gemini/trial", "claude/plan", "gemini/pro-claude"]
+    private static let accountsOn = ["gemini/pro": true, "gemini/trial": false, "claude/plan": true, "gemini/pro-claude": true]
+    private var serverOrder = accounts
+    private var serverAccounts = accountsOn
     private var serverBGMode = "even"
     private var serverBGWork: [String: Bool] = ["recaps": true, "second": true, "spoilers": true, "timeline": false]
     private var serverBGFirst = ""
@@ -49,15 +51,15 @@ final class AIAndBackgroundArea: Area {
     private var loadTasks: [Task<Void, Never>] = []
     private var explicitLoadTasks: [String: Task<Void, Never>] = [:]
     private var tagCounter = 0
-    private var aiSnapshots: [Int: (dict: [String: Any], provider: String, accounts: [String: Bool], confirmations: Int)] = [:]
+    private var aiSnapshots: [Int: (dict: [String: Any], order: [String], accounts: [String: Bool], confirmations: Int)] = [:]
     private var bgSnapshots: [Int: (dict: [String: Any], older: Bool, mode: String, first: String, work: [String: Bool], confirmations: Int)] = [:]
     private var poolSnapshots: [Int: (dict: [String: Any], older: Bool, on: Bool, changes: Int)] = [:]
     private var aiConfirmations = 0
     private var bgConfirmations = 0
     private var aiShownFlightID = 0
     private var bgShownFlightID = 0
-    private var expectedAIProvider: String? = "local"
-    private var expectedAIAccounts: [String: Bool] = ["pro": true, "trial": false, "personal": true]
+    private var expectedAIOrder = accounts
+    private var expectedAIAccounts = accountsOn
     private var expectedBGState: (mode: String, first: String, work: [String: Bool])? = (
         "even", "", ["recaps": true, "second": true, "spoilers": true, "timeline": false]
     )
@@ -78,38 +80,24 @@ final class AIAndBackgroundArea: Area {
     }
 
     private func aiDict() -> [String: Any] {
-        [
-            "provider": serverProvider,
+        let answers = serverOrder.first { serverAccounts[$0] == true }
+        return [
+            "provider": "gemini",
             "choices": [
-                ["id": "local", "label": "Local", "available": true, "model": "small", "detail": "", "today": 1, "quota": []],
-                [
-                    "id": "gemini",
-                    "label": "Gemini",
-                    "available": true,
-                    "model": "flash",
-                    "detail": "",
-                    "today": 2,
-                    "quota": [],
-                    "accounts": [
-                        ["id": "pro", "label": "Gemini Pro", "signedIn": true, "on": serverAccounts["pro"] ?? true, "inUse": true],
-                        ["id": "trial", "label": "Gemini trial", "signedIn": true, "on": serverAccounts["trial"] ?? false, "inUse": false],
-                    ],
-                ],
-                [
-                    "id": "claude",
-                    "label": "Claude",
-                    "available": true,
-                    "model": "strong",
-                    "detail": "",
-                    "today": 0,
-                    "quota": [],
-                    "accounts": [
-                        ["id": "personal", "label": "Claude Personal", "signedIn": true, "on": serverAccounts["personal"] ?? true, "inUse": false],
-                    ],
-                ],
+                ["id": "gemini", "label": "Gemini", "available": true, "model": "flash", "detail": "", "today": 2, "quota": []],
+                ["id": "claude", "label": "Claude", "available": true, "model": "strong", "detail": "", "today": 0, "quota": []],
             ],
+            "order": serverOrder.map { key -> [String: Any] in
+                ["key": key, "label": key, "signedIn": true, "on": serverAccounts[key] ?? true, "inUse": key == answers, "quota": []]
+            },
         ]
     }
+
+    private func matches(_ order: [String], _ on: [String: Bool]) -> Bool {
+        ai.status?.order?.map(\.id) == order && ai.status?.order?.allSatisfy { $0.on == on[$0.id] } == true
+    }
+
+    private var shown: String { ai.status?.order?.map { "\($0.id)=\($0.on)" }.joined(separator: " ") ?? "nil" }
 
     private func bgDict() -> [String: Any] {
         let names = [("recaps", "Recaps"), ("second", "Second"), ("spoilers", "Spoilers"), ("timeline", "Timeline")]
@@ -144,12 +132,12 @@ final class AIAndBackgroundArea: Area {
         stage.begin(seed: 409)
         net.install(baseURL: "https://ai-\(stage.nextUUID().uuidString).example.com")
         net.onRequest = { [weak self] f in self?.captureRequest(f) }
-        ai = AIStore(confirmTimeout: 0, serverTimeout: 0, pollInterval: .zero)
+        ai = AIStore()
         bg = BackgroundStore()
         pool = BookPoolStore()
 
-        serverProvider = "local"
-        serverAccounts = ["pro": true, "trial": false, "personal": true]
+        serverOrder = Self.accounts
+        serverAccounts = Self.accountsOn
         serverBGMode = "even"
         serverBGWork = ["recaps": true, "second": true, "spoilers": true, "timeline": false]
         serverBGFirst = ""
@@ -164,7 +152,7 @@ final class AIAndBackgroundArea: Area {
         bgConfirmations = 0
         aiShownFlightID = 0
         bgShownFlightID = 0
-        expectedAIProvider = "local"
+        expectedAIOrder = serverOrder
         expectedAIAccounts = serverAccounts
         expectedBGState = (serverBGMode, serverBGFirst, serverBGWork)
         poolChanges = 0
@@ -201,7 +189,7 @@ final class AIAndBackgroundArea: Area {
         for _ in 0..<30 {
             await net.pump(rounds: 4)
             let bgBusy = bg.changingMode || bg.changingFirst || (bg.work?.work.contains { bg.isChanging($0) } ?? false)
-            if ai.switching == nil && ai.turning.isEmpty && !bgBusy && !pool.isChanging && net.flights.isEmpty { break }
+            if !ai.isChanging && !bgBusy && !pool.isChanging && net.flights.isEmpty { break }
         }
         for t in loadTasks { await t.value }
         loadTasks.removeAll()
@@ -216,12 +204,12 @@ final class AIAndBackgroundArea: Area {
     }
 
     func checkEnd() {
-        stage.check("ai.settled", ai.switching == nil && ai.turning.isEmpty,
+        stage.check("ai.settled", !ai.isChanging && ai.newOrder == nil && ai.turning.isEmpty,
                     "Once all answers arrive, no AI switch remains in flight",
-                    expected: "idle", got: "switching=\(ai.switching ?? "nil") turning=\(ai.turning)")
-        stage.check("ai.matchesServer", ai.status?.provider == serverProvider,
-                    "Active AI provider matches the server once settled",
-                    expected: serverProvider, got: ai.status?.provider ?? "nil")
+                    expected: "idle", got: "order=\(ai.newOrder ?? []) turning=\(ai.turning)")
+        stage.check("ai.matchesServer", matches(serverOrder, serverAccounts) && ai.accounts.map(\.id) == serverOrder,
+                    "The AI accounts, their order and their switches match the server once settled",
+                    expected: "\(serverOrder) \(serverAccounts)", got: shown)
         stage.check("bg.settled", !bg.changingMode && !bg.changingFirst && !(bg.work?.work.contains { bg.isChanging($0) } ?? false),
                     "Once all answers arrive, no background switch remains in flight",
                     expected: "idle", got: "still changing")
@@ -251,10 +239,29 @@ final class AIAndBackgroundArea: Area {
         }
     }
 
+    /// What the server makes of a change to the accounts. One switch it never turns.
+    private func apply(_ f: Flight) -> Bool {
+        if f.path == "/api/v1/ai/order" {
+            serverOrder = f.body["order"] as? [String] ?? serverOrder
+        } else {
+            let key = "\(f.body["provider"] as? String ?? "")/\(f.body["account"] as? String ?? "")"
+            if key == "claude/plan" { return false }
+            serverAccounts[key] = f.body["on"] as? Bool ?? true
+        }
+        serverRevision += 1
+        return true
+    }
+
+    private func confirm() {
+        aiConfirmations += 1
+        expectedAIOrder = serverOrder
+        expectedAIAccounts = serverAccounts
+    }
+
     private func captureRequest(_ f: Flight) {
         guard f.method == "GET" else { return }
         if f.path == "/api/v1/ai" {
-            aiSnapshots[f.id] = (aiDict(), serverProvider, serverAccounts, aiConfirmations)
+            aiSnapshots[f.id] = (aiDict(), serverOrder, serverAccounts, aiConfirmations)
         } else if f.path == "/api/v1/ai/background" {
             bgSnapshots[f.id] = (bgDict(), olderServer, serverBGMode, serverBGFirst, serverBGWork, bgConfirmations)
         } else if f.path == "/api/v1/bookpool" {
@@ -267,31 +274,16 @@ final class AIAndBackgroundArea: Area {
             if f.method == "GET", let snap = aiSnapshots[f.id] {
                 if snap.confirmations == aiConfirmations, f.id > aiShownFlightID {
                     aiShownFlightID = f.id
-                    expectedAIProvider = snap.provider
+                    expectedAIOrder = snap.order
                     expectedAIAccounts = snap.accounts
                 }
                 return Net.json(snap.dict)
             }
             return Net.json(aiDict())
         }
-        if f.method == "POST", f.path == "/api/v1/ai/provider" {
-            let p = f.body["provider"] as? String ?? "local"
-            if p == "claude" { return Net.json(["error": "the test question timed out"], code: 409) }
-            serverProvider = p
-            serverRevision += 1
-            aiConfirmations += 1
-            expectedAIProvider = serverProvider
-            expectedAIAccounts = serverAccounts
-            return Net.json(aiDict())
-        }
-        if f.method == "POST", f.path == "/api/v1/ai/account" {
-            let acc = f.body["account"] as? String ?? ""
-            if acc == "pro" { return Net.json(["error": "Couldn't save the switch."], code: 500) }
-            serverAccounts[acc] = f.body["on"] as? Bool ?? true
-            serverRevision += 1
-            aiConfirmations += 1
-            expectedAIProvider = serverProvider
-            expectedAIAccounts = serverAccounts
+        if f.method == "POST", f.path == "/api/v1/ai/order" || f.path == "/api/v1/ai/account" {
+            guard apply(f) else { return Net.json(["error": "Couldn't save that."], code: 500) }
+            confirm()
             return Net.json(aiDict())
         }
         if f.path == "/api/v1/ai/background" {
@@ -362,32 +354,30 @@ final class AIAndBackgroundArea: Area {
             await net.waitUntil { self.net.flights.contains { $0.tag == tag } }
             stage.say("starts reload of \(choice == 0 ? "AI" : choice == 1 ? "background" : "book pool")")
 
-        case .switchProvider:
-            guard let choices = ai.status?.choices else { return }
-            let ids = ["local", "gemini", "claude"]
-            let targetID = ids[s.a % ids.count]
-            guard let choice = choices.first(where: { $0.id == targetID }),
-                  ai.switching == nil, ai.status?.provider != choice.id else { return }
-            let beforeProvider = ai.status?.provider
-            ai.use(choice)
-            await net.waitUntil { self.net.flights.contains { $0.path == "/api/v1/ai/provider" } }
-            stage.check("ai.providerStaysUntilConfirmed", ai.status?.provider == beforeProvider,
-                        "The active AI provider stays marked until the server confirms the switch",
-                        expected: beforeProvider ?? "nil", got: ai.status?.provider ?? "nil")
-            stage.say("starts switching AI to \(targetID)")
+        case .moveAccount:
+            let list = ai.accounts.map(\.id)
+            guard !list.isEmpty else { return }
+            let from = s.a % list.count, to = s.b % (list.count + 1)
+            var want = list
+            want.insert(want.remove(at: from), at: to > from ? to - 1 : to)
+            ai.move(from: [from], to: to)
+            stage.check("ai.orderMovesAtOnce", ai.accounts.map(\.id) == want,
+                        "Dragging an AI account moves it at once",
+                        expected: "\(want)", got: "\(ai.accounts.map(\.id))")
+            await net.pump(rounds: 1)
+            stage.say("moves AI account \(from) to \(to)")
 
         case .toggleAccount:
-            guard let gemini = ai.status?.choices.first(where: { $0.id == "gemini" }) else { return }
-            let accounts = gemini.severalAccounts
-            guard !accounts.isEmpty, ai.turning.isEmpty else { return }
-            let acc = accounts[s.a % accounts.count]
-            let newOn = !acc.isOn
-            ai.turn(acc, of: gemini, on: newOn)
-            await net.waitUntil { self.net.flights.contains { $0.path == "/api/v1/ai/account" } }
-            stage.check("ai.switchOptimisticAccount", ai.isOn(acc, of: gemini) == newOn,
+            let list = ai.accounts
+            guard !list.isEmpty else { return }
+            let account = list[s.a % list.count]
+            let on = !ai.isOn(account)
+            ai.turn(account, on: on)
+            stage.check("ai.switchOptimisticAccount", ai.isOn(account) == on,
                         "Turning an AI account switch moves the switch at once",
-                        expected: "\(newOn)", got: "\(ai.isOn(acc, of: gemini))")
-            stage.say("toggles AI account \(acc.id) to \(newOn)")
+                        expected: "\(on)", got: "\(ai.isOn(account))")
+            await net.pump(rounds: 1)
+            stage.say("toggles AI account \(account.id) to \(on)")
 
         case .setBGMode:
             guard !olderServer else { return }
@@ -461,19 +451,12 @@ final class AIAndBackgroundArea: Area {
                 flight.resume(with: Net.json(payload))
                 if let explicitTask { await explicitTask.value } else { await net.pump() }
                 if stale {
-                    let gemini = ai.status?.choices.first(where: { $0.id == "gemini" })
-                    let proOn = gemini?.severalAccounts.first(where: { $0.key == "pro" })?.isOn
-                    let trialOn = gemini?.severalAccounts.first(where: { $0.key == "trial" })?.isOn
-                    stage.check("ai.staleLoadIgnored",
-                                ai.status?.provider == expectedAIProvider
-                                    && proOn == expectedAIAccounts["pro"]
-                                    && trialOn == expectedAIAccounts["trial"],
+                    stage.check("ai.staleLoadIgnored", matches(expectedAIOrder, expectedAIAccounts),
                                 "An AI reload asked before a newer answer never overwrites the newer state",
-                                expected: "\(expectedAIProvider ?? "nil")",
-                                got: "\(ai.status?.provider ?? "nil")")
+                                expected: "\(expectedAIOrder) \(expectedAIAccounts)", got: shown)
                 } else {
                     aiShownFlightID = flight.id
-                    expectedAIProvider = snap?.provider ?? serverProvider
+                    expectedAIOrder = snap?.order ?? serverOrder
                     expectedAIAccounts = snap?.accounts ?? serverAccounts
                 }
                 stage.say("delivers AI status\(stale ? " (stale)" : "")")
@@ -481,71 +464,28 @@ final class AIAndBackgroundArea: Area {
             return
         }
 
-        if flight.method == "POST", flight.path == "/api/v1/ai/provider" {
-            let p = flight.body["provider"] as? String ?? "local"
-            let providerBefore = ai.status?.provider
-            if p == "claude" || mode == 1 {
-                flight.resume(with: Net.json(["error": "the test question timed out"], code: 409))
-                await net.waitUntil { self.ai.switching == nil }
-                stage.check("ai.refusedProviderKeepsOld", ai.status?.provider == providerBefore && ai.refusals[p] != nil,
-                            "A refused AI switch leaves the old provider active and says why",
-                            expected: providerBefore ?? "nil", got: ai.status?.provider ?? "nil")
-                stage.say("AI switch to \(p) refused")
-            } else if mode == 2 {
-                // Lost answer: either server actually switched or did not
-                let applied = serverProvider == "local"
-                if applied { serverProvider = p; serverRevision += 1 }
-                flight.resume(with: .failure(APIError.transport("The connection dropped.", .networkConnectionLost)))
-                await net.waitUntil { self.net.flights.contains { $0.path == "/api/v1/ai" } || self.ai.switching == nil }
-                stage.say("AI switch to \(p) answer lost (applied=\(applied))")
-            } else {
-                serverProvider = p
-                serverRevision += 1
-                aiConfirmations += 1
-                expectedAIProvider = serverProvider
-                expectedAIAccounts = serverAccounts
-                flight.resume(with: Net.json(aiDict()))
-                await net.waitUntil { self.ai.switching == nil }
-                stage.check("ai.switchedProvider", ai.status?.provider == p && ai.refusals.isEmpty,
-                            "A confirmed AI switch updates the active provider",
-                            expected: p, got: ai.status?.provider ?? "nil")
-                stage.say("AI switched to \(p)")
-            }
-            return
-        }
-
-        if flight.method == "POST", flight.path == "/api/v1/ai/account" {
-            let acc = flight.body["account"] as? String ?? ""
-            let on = flight.body["on"] as? Bool ?? true
+        if flight.method == "POST", flight.path == "/api/v1/ai/order" || flight.path == "/api/v1/ai/account" {
             let existingIDs = Set(net.flights.map(\.id))
-            if acc == "pro" || mode == 1 {
-                flight.resume(with: Net.json(["error": "Couldn't save the switch."], code: 500))
-                await settleNewFollowUps(excluding: existingIDs, until: { self.ai.turning.isEmpty })
-                if let gemini = ai.status?.choices.first(where: { $0.id == "gemini" }),
-                   let account = gemini.severalAccounts.first(where: { $0.key == acc }) {
-                    stage.check("ai.refusedAccountReverts", ai.isOn(account, of: gemini) == (serverAccounts[acc] ?? true),
-                                "A refused AI account switch goes back to the server's setting",
-                                expected: "\(serverAccounts[acc] ?? true)", got: "\(ai.isOn(account, of: gemini))")
-                    stage.check("ai.refusalNamesSlot", ai.accountRefusals["gemini/\(acc)"] != nil && ai.accountRefusals[acc] == nil,
-                                "Account refusal is keyed by provider and account, never account name alone",
-                                expected: "gemini/\(acc)", got: "\(ai.accountRefusals.keys.sorted())")
-                }
-                stage.say("AI account \(acc) refused")
+            let what = flight.path == "/api/v1/ai/order" ? "order" : "switch"
+            let refused = ai.refused, switched = ai.switched
+            func settled() -> Bool { ai.refused + ai.switched > refused + switched }
+            if mode == 1 || mode != 2 && !apply(flight) {
+                flight.resume(with: Net.json(["error": "Couldn't save that."], code: 500))
+                await settleNewFollowUps(excluding: existingIDs, until: settled)
+                stage.say("AI \(what) refused")
             } else if mode == 2 {
-                serverAccounts[acc] = on
-                serverRevision += 1
+                _ = apply(flight) // made, but the answer is lost
                 flight.resume(with: .failure(APIError.transport("The connection dropped.", .networkConnectionLost)))
-                await settleNewFollowUps(excluding: existingIDs, until: { self.ai.turning.isEmpty })
-                stage.say("AI account \(acc) answer lost (reconciled)")
+                await settleNewFollowUps(excluding: existingIDs, until: settled)
+                stage.say("AI \(what) answer lost (reconciled)")
             } else {
-                serverAccounts[acc] = on
-                serverRevision += 1
-                aiConfirmations += 1
-                expectedAIProvider = serverProvider
-                expectedAIAccounts = serverAccounts
+                confirm()
                 flight.resume(with: Net.json(aiDict()))
-                await net.waitUntil { self.ai.turning.isEmpty }
-                stage.say("AI account \(acc) confirmed \(on)")
+                await net.waitUntil(settled)
+                stage.check("ai.changeShows", matches(serverOrder, serverAccounts),
+                            "A confirmed change of the AI accounts shows what the server answered",
+                            expected: "\(serverOrder) \(serverAccounts)", got: shown)
+                stage.say("AI \(what) confirmed")
             }
             return
         }

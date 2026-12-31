@@ -4,11 +4,14 @@ set -uo pipefail
 OUT=build/$1
 mkdir -p "$OUT"
 UDID=$(scripts/pick-sim.sh "$1") || exit 1
+only=()
+for name in ${ONLY:-}; do only+=("-only-testing:GlanceUITests/EveryButtonTests/$name"); done
 xcrun simctl boot "$UDID" || true
 xcrun simctl bootstatus "$UDID" -b
 xcodebuild test -project HomelabGlance.xcodeproj -scheme HomelabGlance \
   -destination "id=$UDID" -derivedDataPath build/dd \
   -resultBundlePath "$OUT/Test.xcresult" \
+  ${only[@]+"${only[@]}"} \
   -retry-tests-on-failure -test-iterations 2 \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
   > "$OUT/test.log" 2>&1

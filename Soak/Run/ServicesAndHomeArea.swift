@@ -599,8 +599,7 @@ final class ServicesAndHomeArea: Area {
                 AIChoice(
                     id: "gemini", label: "Gemini", available: !st.aiUnavailable, model: "flash",
                     detail: st.aiUnavailable ? "Offline" : nil, today: 1,
-                    quota: [AIQuota(label: "Week", usedPercent: st.aiQuotaUsed, resetsAt: now.addingTimeInterval(3600), background: nil)],
-                    accounts: nil
+                    quota: [AIQuota(label: "Week", usedPercent: st.aiQuotaUsed, resetsAt: now.addingTimeInterval(3600), background: nil)]
                 )
             ]
         )

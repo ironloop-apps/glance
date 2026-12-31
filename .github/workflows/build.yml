@@ -6,6 +6,10 @@ on:
     branches: [main, "test/**"]
     paths-ignore: ["**.md"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: Names of single tests, with spaces between them. Empty runs all.
+        default: ""
 
 concurrency:
   group: build-${{ github.ref }}
@@ -19,6 +23,8 @@ jobs:
     if: github.ref != 'refs/heads/main'
     runs-on: xcode-27
     timeout-minutes: 110
+    env:
+      ONLY: ${{ inputs.only }}
     # one machine for both: they are scarce, and a second job often never got one
     steps:
       - uses: actions/checkout@v4

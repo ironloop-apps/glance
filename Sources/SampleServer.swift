@@ -68,24 +68,21 @@ actor SampleServer {
             guard let job = jobs.first(where: { $0["id"] as? String == parts[3] }) else { return text(404, "unknown job") }
             return json(job)
         case ("GET", "/api/v1/ai"): return json(ai)
-        case ("POST", "/api/v1/ai/provider"):
-            try await pause(3)
-            guard body["provider"] as? String != "claude" else {
-                return json(["error": "the test question timed out"], code: 409)
-            }
-            ai["provider"] = body["provider"]
+        case ("POST", "/api/v1/ai/order"):
+            try await pause(0.8)
+            let list = ai["order"] as? [Object] ?? []
+            ai["order"] = (body["order"] as? [String] ?? []).compactMap { key in list.first { $0["key"] as? String == key } }
+            markAnswering()
             return json(ai)
         case ("POST", "/api/v1/ai/account"):
             try await pause(0.8)
+            let key = "\(body["provider"] ?? "")/\(body["account"] ?? "")"
             // this one it can't switch
-            if body["account"] as? String == "pro" { return json(["error": "Couldn't save the switch. Nothing was changed."], code: 500) }
-            ai["choices"] = (ai["choices"] as? [Object] ?? []).map { choice in
-                var choice = choice
-                choice["accounts"] = (choice["accounts"] as? [Object])?.map { account in
-                    account["id"] as? String == body["account"] as? String ? account.merging(["on": body["on"] ?? true]) { $1 } : account
-                }
-                return choice
+            if key == "claude/plan" { return json(["error": "Couldn't save that. Nothing was changed."], code: 500) }
+            ai["order"] = (ai["order"] as? [Object] ?? []).map { account in
+                account["key"] as? String == key ? account.merging(["on": body["on"] ?? true]) { $1 } : account
             }
+            markAnswering()
             return json(ai)
         case (_, "/api/v1/ai/background") where SampleMode.has("older"): return text(404, "404 page not found")
         case ("GET", "/api/v1/ai/background"): return json(background)
@@ -356,6 +353,16 @@ actor SampleServer {
     }
 
     // MARK: State
+
+    /// The first account that is on answers.
+    private func markAnswering() {
+        var found = false
+        ai["order"] = (ai["order"] as? [Object] ?? []).map { account in
+            let answers = !found && account["on"] as? Bool == true
+            found = found || answers
+            return account.merging(["inUse": answers]) { $1 }
+        }
+    }
 
     private func changeBackground(_ change: Object) {
         if let mode = change["mode"] as? String {
