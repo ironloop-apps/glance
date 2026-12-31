@@ -328,7 +328,7 @@ final class EveryButtonTests: XCTestCase {
     private func staysStill(_ item: XCUIElement, line: UInt = #line) {
         let frame = item.frame
         var darkest: [Int] = []
-        let end = Date().addingTimeInterval(8)
+        let end = Date().addingTimeInterval(12)
         while Date() < end {
             let screen = XCUIScreen.main.screenshot().image
             guard let whole = screen.cgImage else { continue }
@@ -344,8 +344,8 @@ final class EveryButtonTests: XCTestCase {
             if drawn { darkest.append(Int(pixels.min() ?? 255)) }
         }
         print("MENU darkest of \(darkest.count) pictures: \(darkest)")
-        XCTAssertGreaterThan(darkest.count, 15, line: line)
-        XCTAssertLessThan((darkest.max() ?? 255) - (darkest.min() ?? 0), 25, "the open menu was rebuilt", line: line)
+        XCTAssertGreaterThan(darkest.count, 20, line: line)
+        XCTAssertLessThan((darkest.max() ?? 255) - (darkest.min() ?? 0), 3, "the open menu was rebuilt", line: line)
     }
 
     func testPutOnHome() {
