@@ -17,86 +17,20 @@ struct ShareView: View {
     /// The suggested place it went to.
     @State private var sentTo: String?
     @State private var settings = AppSettings.shared
+    @State private var buy = BuyStore()
+    /// The product being looked up: its answer takes the place of the list.
+    @State private var product: String?
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Sharing") {
-                    if !payload.url.isEmpty {
-                        Text(payload.url).font(.caption).lineLimit(3)
-                    }
-                    if !payload.text.isEmpty {
-                        Text(payload.text).font(.caption).lineLimit(3)
-                    }
-                    if payload.hasFile {
-                        LabeledContent(payload.filename, value: fileSize)
-                            .font(.caption)
-                    }
-                    if let name = payload.tooLarge {
-                        Text("\(name) is over 12 MB, too big to send from here.").foregroundStyle(.orange)
-                    } else if payload.isEmpty, loading {
-                        ProgressView()
-                    } else if payload.isEmpty {
-                        Text("Nothing to share").foregroundStyle(.secondary)
-                    }
-                }
-
-                if !settings.isConfigured {
-                    Section {
-                        Text("Open Glance and set the server address first.")
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    if looking {
-                        Section { HStack(spacing: 12) { ProgressView(); Text("Finding the right place…").foregroundStyle(.secondary) } }
-                    } else if !suggestions.isEmpty {
-                        Section("Best place") {
-                            ForEach(suggestions) { place in
-                                SuggestionRow(place: place, sending: sending == place.id, sent: sentTo == place.id) { send(to: place) }
-                                    .disabled(place.isDone || sending != nil || sent)
-                            }
-                        }
-                    }
-                    Section(suggestions.isEmpty ? "Save to" : "Or save to") {
-                        ForEach(offered) { target in
-                            Button {
-                                send(to: target)
-                            } label: {
-                                HStack {
-                                    Text(target.label).foregroundStyle(.primary)
-                                    Spacer()
-                                    if sending == target.id {
-                                        ProgressView()
-                                    }
-                                }
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(payload.isEmpty || sending != nil || sent)
-                        }
-                        if loading {
-                            ProgressView()
-                        } else if let loadError {
-                            Text(loadError).foregroundStyle(.orange)
-                            Button("Retry") { Task { await loadTargets() } }
-                        } else if offered.isEmpty {
-                            Text(targets.isEmpty
-                                 ? "No destinations set up on the server"
-                                 : "Nothing here accepts this")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                if let status {
-                    Section { Text(status).font(.caption) }
-                }
+            Group {
+                if let product { BuyAnswerView(store: buy, id: product) } else { places }
             }
-            .navigationTitle("Glance")
+            .navigationTitle(product == nil ? "Glance" : "Should I Buy This?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(sent ? "Done" : sending == nil ? "Cancel" : "Close") { done() }
+                    Button(sent || product != nil ? "Done" : sending == nil ? "Cancel" : "Close") { done() }
                 }
             }
             .task {
@@ -104,6 +38,81 @@ struct ShareView: View {
                 async let places: Void = look()
                 await loadTargets()
                 await places
+            }
+        }
+    }
+
+    private var places: some View {
+        Form {
+            Section("Sharing") {
+                if !payload.url.isEmpty {
+                    Text(payload.url).font(.caption).lineLimit(3)
+                }
+                if !payload.text.isEmpty {
+                    Text(payload.text).font(.caption).lineLimit(3)
+                }
+                if payload.hasFile {
+                    LabeledContent(payload.filename, value: fileSize)
+                        .font(.caption)
+                }
+                if let name = payload.tooLarge {
+                    Text("\(name) is over 12 MB, too big to send from here.").foregroundStyle(.orange)
+                } else if payload.isEmpty, loading {
+                    ProgressView()
+                } else if payload.isEmpty {
+                    Text("Nothing to share").foregroundStyle(.secondary)
+                }
+            }
+
+            if !settings.isConfigured {
+                Section {
+                    Text("Open Glance and set the server address first.")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                if looking {
+                    Section { HStack(spacing: 12) { ProgressView(); Text("Finding the right place…").foregroundStyle(.secondary) } }
+                } else if !suggestions.isEmpty {
+                    Section("Best place") {
+                        ForEach(suggestions) { place in
+                            SuggestionRow(place: place, sending: sending == place.id, sent: sentTo == place.id) { send(to: place) }
+                                .disabled(place.isDone || sending != nil || sent)
+                        }
+                    }
+                }
+                Section(suggestions.isEmpty ? "Save to" : "Or save to") {
+                    ForEach(offered) { target in
+                        Button {
+                            send(to: target)
+                        } label: {
+                            HStack {
+                                Text(target.label).foregroundStyle(.primary)
+                                Spacer()
+                                if sending == target.id {
+                                    ProgressView()
+                                }
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(payload.isEmpty || sending != nil || sent)
+                    }
+                    if loading {
+                        ProgressView()
+                    } else if let loadError {
+                        Text(loadError).foregroundStyle(.orange)
+                        Button("Retry") { Task { await loadTargets() } }
+                    } else if offered.isEmpty {
+                        Text(targets.isEmpty
+                             ? "No destinations set up on the server"
+                             : "Nothing here accepts this")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if let status {
+                Section { Text(status).font(.caption) }
             }
         }
     }
@@ -121,6 +130,11 @@ struct ShareView: View {
         status = nil
         Task {
             defer { sending = nil }
+            if place.id == CaptureSuggestion.buy {
+                let new = await buy.start(url: payload.url, text: payload.text, picture: payload.data)
+                (product, status) = (new?.id, buy.refusal)
+                return
+            }
             do {
                 let result = try await settings.client.capture(
                     to: place.id, url: payload.url, text: payload.text, filename: payload.filename, data: payload.data)

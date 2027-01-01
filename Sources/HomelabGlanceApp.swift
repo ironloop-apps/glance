@@ -45,6 +45,9 @@ private extension CapturePayload {
             made.url = "https://www.imdb.com/title/tt0000012/"
         } else if SampleMode.has("share-book") {
             made.add(.file("The Long Harbour.epub", Data(count: 700_000)))
+        } else if SampleMode.has("share-shop") {
+            made.url = "https://www.amazon.in/a-drive/dp/B000000000"
+            made.text = "Harbour 4 TB portable hard disk"
         } else if SampleMode.has("share-page") {
             made.url = "https://example.com/an-article"
         } else {

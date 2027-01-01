@@ -711,6 +711,104 @@ final class EveryButtonTests: XCTestCase {
         snap("share-novel-landscape")
     }
 
+    func testShouldIBuyThis() {
+        launch("healthy")
+        title("All good")
+        button("Should I buy this?", contains: true).tap()
+        see("What you have")
+        see("Lantern Desk Lamp")
+        XCTAssertFalse(button("Look It Up").isEnabled, "nothing to look up yet")
+        snap("buy-list")
+
+        let field = app.descendants(matching: .any)["Product field"].firstMatch
+        field.tap()
+        field.typeText("Harbour 4 TB")
+        button("Look It Up").tap()
+        see("Looking it up")
+        snap("buy-working")
+        see("Wait", 15)
+        see("High right now")
+        snap("buy-answer")
+        reach(any("What goes wrong later"), "the complaints")
+        snap("buy-answer-middle")
+        reach(any("One year with the Harbour Portable", contains: true), "the sources")
+        snap("buy-answer-end")
+        button("More").tap()
+        button("Look Again").tap()
+        XCTAssertTrue(any("Looking it up", contains: true).waitForExistence(timeout: 5) || any("High right now").exists)
+        back()
+        see("Harbour Portable 4 TB", 15)
+
+        // what was said is kept, and a wrong turn says why
+        button("What you have", contains: true).tap()
+        let things = app.descendants(matching: .any)["Things field"].firstMatch
+        XCTAssertTrue(things.waitForExistence(timeout: 5))
+        snap("buy-things")
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        things.tap()
+        things.typeText(" and a printer")
+        button("Save").tap()
+        see("printer")
+        field.tap()
+        field.typeText("error")
+        button("Look It Up").tap()
+        see("Several are being looked at already")
+        snap("buy-refused")
+
+        button("Lantern Desk Lamp", contains: true).tap()
+        see("Buy it")
+        snap("buy-yes")
+        button("More").tap()
+        button("Delete").tap()
+        snap("buy-delete")
+        confirm("Delete")
+        gone("Lantern Desk Lamp")
+        reach(any("Something from shop", contains: true), "the one without an answer").tap()
+        see("No product could be made out")
+        button("Try Again").tap()
+        see("High right now", 15)
+        button("Done").tap()
+        title("All good")
+        app.open(URL(string: "glance://buy")!)
+        see("What you have")
+        button("Done").tap()
+
+        // over the shop's own page: the answer comes right there
+        launch("healthy,share-shop")
+        button("Should I buy this?", contains: true).tap()
+        see("Looking it up")
+        see("High right now", 15)
+        snap("buy-share-answer")
+        button("Done").tap()
+        title("All good")
+
+        launch("healthy,empty")
+        button("Should I buy this?", contains: true).tap()
+        see("What you have")
+        snap("buy-empty")
+        launch("healthy,older")
+        title("All good")
+        XCTAssertFalse(any("Should I buy this?", contains: true).exists)
+    }
+
+    func testShouldIBuyThisLooks() {
+        launch("healthy,share-shop,dark", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        reach(any("Should I buy this?", contains: true), "the question").tap()
+        see("High right now", 20)
+        snap("buy-largest")
+        reach(any("Lowest", contains: true), "the lowest price")
+        snap("buy-largest-price")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch("healthy")
+        button("Should I buy this?", contains: true).tap()
+        see("Lantern Desk Lamp")
+        snap("buy-list-landscape")
+        button("Lantern Desk Lamp", contains: true).tap()
+        see("Buy it")
+        snap("buy-landscape")
+    }
+
     func testBookPool() {
         launch("healthy")
         title("All good")

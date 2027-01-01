@@ -34,6 +34,7 @@ enum Route: Hashable {
     case checkup
     case apps
     case ask
+    case buy
     case problem(ProblemSubject)
 
     init?(url: URL) {
@@ -48,6 +49,7 @@ enum Route: Hashable {
         case "ai": self = .ai
         case "check-up": self = .checkup
         case "apps": self = .apps
+        case "buy": self = .buy
         case "ask":
             guard url.path.isEmpty || url.path == "/" else { return nil }
             self = .ask

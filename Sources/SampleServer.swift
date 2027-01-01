@@ -19,6 +19,10 @@ actor SampleServer {
     private var background = SampleData.object(SampleData.backgroundJSON)
     private var checkup = SampleData.object(SampleData.checkupJSON)
     private var bookPool = false
+    private var buys = SampleData.object(SampleData.buyJSON)["checks"] as? [Object] ?? []
+    private var buyThings = "Desktop PC with Linux\nA phone and a tablet"
+    private var buyDone = Date.distantPast
+    private var buyAsked = false
     private var watch = SampleData.object(SampleData.watchNextJSON)
     private var picksDone: Date?
     private var filterPaused = false
@@ -109,6 +113,7 @@ actor SampleServer {
             return parts[3] == "book"
                 ? json(["target": "book", "ok": false, "detail": "Couldn't add the book. The file may be damaged."], code: 502)
                 : json(["target": parts[3], "ok": true])
+        case (_, _) where path.hasPrefix("/api/v1/buy"): return try await buy(request.httpMethod ?? "GET", parts, body)
         case (_, _) where path.hasPrefix("/api/v1/checkup"): return try await checkup(request.httpMethod ?? "GET", parts, body)
         case (_, _) where path.hasPrefix("/api/v1/house/"): return try await homeFeature(request.httpMethod ?? "GET", request: request, path: path, body: body)
         default:
@@ -116,10 +121,54 @@ actor SampleServer {
         }
     }
 
+    private func buy(_ method: String, _ parts: [String], _ body: Object) async throws -> (Data, Int) {
+        if SampleMode.has("older") { return text(404, "404 page not found") }
+        try await pause(0.4)
+        for i in buys.indices where buys[i]["state"] as? String == "working" && Date() >= buyDone {
+            let fails = (buys[i]["title"] as? String ?? "").contains("nothing")
+            buys[i]["state"] = fails ? "failed" : "done"
+            if fails {
+                buys[i]["error"] = "No product could be made out. Share its page, or type its name."
+            } else {
+                buys[i]["title"] = "Harbour Portable 4 TB"
+                buys[i]["answer"] = SampleData.object(SampleData.buyAnswerJSON)
+            }
+        }
+        let id = parts.count > 3 ? parts[3] : ""
+        let index = buys.firstIndex { $0["id"] as? String == id }
+        switch (method, parts.count) {
+        case ("GET", 3): return json(["checks": SampleMode.has("empty") && !buyAsked ? [] : buys, "things": buyThings])
+        case ("PUT", 4):
+            buyThings = body["things"] as? String ?? ""
+            return json(["ok": true])
+        case ("POST", 3):
+            let words = body["text"] as? String ?? "A picture"
+            if words.contains("error") { return json(["error": "Several are being looked at already. Wait for one of them."], code: 400) }
+            buyAsked = true
+            buyDone = Date().addingTimeInterval(4)
+            buys.insert(["id": "new\(buys.count)", "at": Date.iso8601Plain.string(from: Date()), "state": "working", "title": words,
+                         "link": body["url"] as? String ?? ""], at: 0)
+            return json(buys[0], code: 202)
+        case ("POST", 5):
+            guard let index else { return json(["error": "this one is gone"], code: 404) }
+            buyDone = Date().addingTimeInterval(4)
+            buys[index]["state"] = "working"
+            return json(buys[index], code: 202)
+        case ("DELETE", 4):
+            if let index { buys.remove(at: index) }
+            return json(["ok": true])
+        default: return text(404, "404 page not found")
+        }
+    }
+
     private func look(_ body: Object) -> [Object] {
         let link = body["url"] as? String ?? ""
         if link.contains("royalroad") {
             return [["id": "novel", "label": "Add to your library", "title": "The Lamp at the End of the Very Long Harbour Road", "detail": "Royal Road", "icon": "books.vertical"]]
+        }
+        if link.contains("amazon") {
+            return [["id": "buy", "label": "Should I buy this?", "detail": "Price, complaints, and if it fits", "icon": "cart"],
+                    ["id": "note", "label": "Note or to-do", "detail": "Ironloop", "icon": "checklist"]]
         }
         if link.contains("imdb") {
             return [["id": "watch", "label": "Already on Emby", "title": "The Film", "detail": "Film, 1999", "icon": "film", "done": true]]

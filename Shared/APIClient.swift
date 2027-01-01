@@ -121,6 +121,36 @@ struct APIClient {
         return try Self.decode(CaptureResult.self, from: data)
     }
 
+    // MARK: Should I buy this?
+
+    func buyChecks() async throws -> BuyList { try await get("/api/v1/buy") }
+
+    func startBuy(url: String, text: String, picture: Data?) async throws -> BuyCheck {
+        var body = ["url": url, "text": String(text.prefix(4_000))].filter { !$0.value.isEmpty }
+        if let picture {
+            body["filename"] = "picture.jpg"
+            body["data"] = picture.base64EncodedString()
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let data = try await send(path: "/api/v1/buy", method: "POST", body: try encoder.encode(body), timeout: 60)
+        return try Self.decode(BuyCheck.self, from: data)
+    }
+
+    func buyAgain(_ id: String) async throws -> BuyCheck {
+        try Self.decode(BuyCheck.self, from: try await send(path: "/api/v1/buy/\(Self.part(id))/again", method: "POST"))
+    }
+
+    func deleteBuy(_ id: String) async throws {
+        try await send(path: "/api/v1/buy/\(Self.part(id))", method: "DELETE")
+    }
+
+    func saveThings(_ text: String) async throws {
+        try await send(path: "/api/v1/buy/things", method: "PUT", body: try JSONEncoder().encode(["things": text]))
+    }
+
+    private static func part(_ id: String) -> String { id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id }
+
     func sideloadApps() async throws -> [SideloadApp] {
         try await get("/api/apps")
     }

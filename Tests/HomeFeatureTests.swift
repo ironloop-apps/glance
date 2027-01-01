@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -441,5 +442,44 @@ final class HomeFeatureTests: XCTestCase {
         XCTAssertFalse(order.isCurrent(first))
         XCTAssertTrue(order.isCurrent(order.ask()))
         XCTAssertTrue(order.isNews(order.ask()))
+    }
+}
+
+final class BuyTests: XCTestCase {
+    func testAnswerIsRead() throws {
+        let list = try APIClient.decode(BuyList.self, from: Data(#"""
+        {"checks":[{"id":"1","at":"2027-01-01T14:50:29Z","state":"done","title":"Drive","link":"https://www.shop.in/x","answer":
+          {"product":"Drive","verdict":"wait","headline":"Dear.","price":{"level":"high","now":"₹1"},"good":null,"complaints":["a"],"others":[],"sources":[{"title":"s","url":"https://www.shop.in/x"},{"title":"bad","url":"glance://action/x"}]}},
+          {"id":"2","at":"2027-01-01T14:50:29Z","state":"working","title":"A picture","photo":true}],"things":"a PC"}
+        """#.utf8))
+        let answer = try XCTUnwrap(list.checks[0].answer)
+        XCTAssertEqual(answer.advice, .wait)
+        XCTAssertEqual(answer.level, .high)
+        XCTAssertEqual(answer.sources?.first?.site, "shop.in")
+        XCTAssertNil(answer.sources?.last?.page, "only web pages are opened")
+        XCTAssertNil(list.checks[1].answer)
+        XCTAssertNil(list.checks[1].page)
+        XCTAssertEqual(list.things, "a PC")
+    }
+
+    func testUnknownWordsAreNoCrash() throws {
+        let answer = try JSONDecoder().decode(BuyAnswer.self, from: Data(#"{"product":"p","verdict":"maybe","headline":"h","price":{"level":"odd"}}"#.utf8))
+        XCTAssertEqual(answer.advice, .unsure)
+        XCTAssertEqual(answer.level, .unknown)
+    }
+
+    func testPictureIsMadeSmall() throws {
+        let big = UIGraphicsImageRenderer(size: .init(width: 1500, height: 2500)).pngData { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 1500, height: 2500))
+        }
+        let small = try XCTUnwrap(Picture.small(big, side: 800))
+        XCTAssertEqual(Array(small.prefix(2)), [0xFF, 0xD8], "a JPEG")
+        XCTAssertEqual(try XCTUnwrap(UIImage(data: small)).size.height, 800, accuracy: 1)
+        XCTAssertNil(Picture.small(Data("words".utf8)))
+    }
+
+    func testLink() throws {
+        XCTAssertEqual(Route(url: try XCTUnwrap(URL(string: "glance://buy"))), .buy)
     }
 }

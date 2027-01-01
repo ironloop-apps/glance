@@ -29,6 +29,8 @@ struct RootView: View {
     @State private var actions: ActionsStore
     @State private var problems: ProblemStore
     @State private var ask = AskStore()
+    @State private var buy = BuyStore()
+    @State private var buyPath: [BuyPlace] = []
     @State private var history = HistoryStore()
     @State private var ai = AIStore()
     @State private var background = BackgroundStore()
@@ -43,6 +45,7 @@ struct RootView: View {
     @State private var aiPath: [AIPlace] = []
     @State private var showingSettings = false
     @State private var showingAsk = false
+    @State private var showingBuy = false
 
     /// Set by a link: the action it asks about, once the list has loaded.
     @State private var linked: HomelabAction?
@@ -81,13 +84,14 @@ struct RootView: View {
             Tab("Home", systemImage: "house", value: AppTab.home) {
                 NavigationStack(path: $homePath) {
                     HomeView(status: status, services: services, actions: actions, ai: ai, checkup: checkup,
-                             problems: problems, ask: ask, history: history,
+                             problems: problems, ask: ask, buy: buy, history: history,
                              showingSettings: $showingSettings, settingsEdited: $settingsEdited,
                              open: { if homePath.last != $0 { homePath.append($0) } },
                              replaceTop: { place in
                                  if !homePath.isEmpty { homePath[homePath.count - 1] = place }
                              },
                              openAsk: { showingAsk = true },
+                             openBuy: { showingBuy = true },
                              openAI: { tab = .ai; aiPath = [] },
                              openCheckup: { tab = .ai; aiPath = [.checkup] },
                              settingsClosed: closeSettings)
@@ -116,6 +120,7 @@ struct RootView: View {
             await ai.load()
             await checkup.load()
             await history.load()
+            await buy.load()
         }
         .onOpenURL { url in
             guard let route = Route(url: url) else { return }
@@ -127,10 +132,12 @@ struct RootView: View {
                 HomeDestinationView(place: place, status: status, services: services, actions: actions, history: history)
             }
         }
+        .sheet(isPresented: $showingBuy, onDismiss: { buyPath = [] }) { BuySheet(store: buy, path: $buyPath) }
         // the list of actions waits a minute between tries; the server just came back
         .onChange(of: status.fresh) { _, fresh in
             if fresh, !actions.loaded { Task { await actions.load() } }
             if fresh, !history.loaded { Task { await history.load() } }
+            if fresh, !buy.loaded { Task { await buy.load() } }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { pendingLink = nil }
@@ -252,7 +259,7 @@ struct RootView: View {
     }
 
     private var covered: Bool {
-        showingSettings || showingAsk || actions.shown != nil || watch.detail != nil
+        showingSettings || showingAsk || showingBuy || actions.shown != nil || watch.detail != nil
             || linked != nil || unknownLink != nil || unavailableLink != nil || showingRestartError
     }
 
@@ -267,6 +274,8 @@ struct RootView: View {
         let covered = self.covered
         showingSettings = false
         showingAsk = false
+        // what is being typed or looked at there stays
+        if route != .buy { showingBuy = false }
         actions.shown = nil
         watch.closeDetail()
         linked = nil
@@ -288,6 +297,10 @@ struct RootView: View {
             tab = .home
             homePath = []
             showingAsk = true
+        case .buy:
+            tab = .home
+            homePath = []
+            showingBuy = true
         case .problem(let subject):
             tab = .home
             let match = homeFindings.first { $0.subject == subject }

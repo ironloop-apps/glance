@@ -252,6 +252,9 @@ struct CaptureTargetList: Decodable {
 
 /// A place that knows what to do with the very thing that was shared.
 struct CaptureSuggestion: Decodable, Identifiable {
+    /// This one answers instead of keeping anything.
+    static let buy = "buy"
+
     let id: String
     let label: String
     let title: String?

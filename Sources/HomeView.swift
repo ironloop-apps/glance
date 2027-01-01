@@ -10,12 +10,14 @@ struct HomeView: View {
     let checkup: CheckupStore
     let problems: ProblemStore
     let ask: AskStore
+    let buy: BuyStore
     let history: HistoryStore
     @Binding var showingSettings: Bool
     @Binding var settingsEdited: Bool
     let open: (HomePlace) -> Void
     let replaceTop: (HomePlace) -> Void
     let openAsk: () -> Void
+    let openBuy: () -> Void
     let openAI: () -> Void
     let openCheckup: () -> Void
     let settingsClosed: () -> Void
@@ -222,11 +224,24 @@ struct HomeView: View {
 
     @ViewBuilder
     private var askRow: some View {
-        if connected, !ask.unsupported, !history.unsupported {
+        let home = connected && !ask.unsupported && !history.unsupported
+        let shop = connected && buy.loaded && !buy.unsupported
+        if home || shop {
             Card {
-                Button(action: openAsk) {
-                    InfoRow(icon: "sparkle.magnifyingglass", area: AreaColor.ai, title: "Ask your home", detail: "") {
-                        Chevron()
+                VStack(spacing: 0) {
+                    if home {
+                        Button(action: openAsk) {
+                            InfoRow(icon: "sparkle.magnifyingglass", area: AreaColor.ai, title: "Ask your home", detail: "") {
+                                Chevron()
+                            }
+                        }
+                    }
+                    if home, shop { rowDivider }
+                    if shop {
+                        Button(action: openBuy) {
+                            InfoRow(icon: "cart.fill", area: AreaColor.shopping, title: "Should I buy this?",
+                                    detail: buy.working ? "Looking it up…" : "") { Chevron() }
+                        }
                     }
                 }
                 .buttonStyle(PressableStyle())

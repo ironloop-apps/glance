@@ -193,6 +193,28 @@ enum SampleData {
     }
     """
 
+    static let buyAnswerJSON = """
+    {"product":"Harbour Portable 4 TB hard disk","verdict":"wait","headline":"A decent disk for copies, but it costs about a third more than it did in autumn.",
+     "price":{"now":"₹19,990, as shown","usual":"₹14,500 to ₹15,500","lowest":"₹11,999, Oct 2026","level":"high","note":"Two other shops have it for about ₹16,900. It fell below ₹13,000 in both of the last sales."},
+     "good":["Needs no plug of its own","Quiet, and stays cool on a desk"],
+     "complaints":["Gets slow after about 100 GB in one go. Many owners say so.","The cable socket comes loose after a year or two. A few reports.","The software that comes with it is not for Linux. It isn't needed."],
+     "fit":"It works with your PC as it is. Your tablet can read it too, but needs a powered hub.",
+     "others":[{"name":"Pier Desktop 8 TB","price":"₹21,500","why":"Twice the room for a little more, if it may stay on the desk."},{"name":"The same disk with 2 TB","price":"₹8,200","why":"Enough for copies of photos."}],
+     "unknown":"The exact model number was not on the page, so the complaints may be about the older one.",
+     "sources":[{"title":"Harbour Portable 4 TB, price over two years","url":"https://prices.example.com/harbour-4tb"},{"title":"One year with the Harbour Portable","url":"https://www.example.org/forum/harbour"}]}
+    """
+
+    static let buyJSON = """
+    {"checks":[
+      {"id":"b1","at":"2026-10-03T09:10:00Z","state":"done","title":"Lantern Desk Lamp","link":"https://shop.example.com/lamp","answer":
+        {"product":"Lantern Desk Lamp","verdict":"buy","headline":"Well made, and as cheap as it has ever been.","price":{"now":"₹2,499","usual":"₹3,200","lowest":"₹2,449, Jul 2026","level":"low","note":""},
+         "good":["Warm light that doesn't flicker"],"complaints":["The touch switch reacts to a cat."],"fit":"","others":[],"unknown":"","sources":[{"title":"Lantern lamp review","url":"https://www.example.org/lamp"}]}},
+      {"id":"b2","at":"2026-10-01T18:00:00Z","state":"failed","title":"Something from shop.example.com","error":"No product could be made out. Share its page, or type its name."},
+      {"id":"b3","at":"2026-09-20T12:00:00Z","state":"done","title":"Tern Wireless Headphones, second edition, midnight blue","answer":
+        {"product":"Tern Wireless Headphones","verdict":"skip","headline":"The battery can't be replaced and lasts about two years.","price":{"now":"₹8,999","usual":"₹8,999","level":"normal"},"sources":[]}}
+    ],"things":""}
+    """
+
     static let historyJSON = """
     {
       "events": [
