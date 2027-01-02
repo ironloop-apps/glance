@@ -225,6 +225,7 @@ private func facts(year: Int, series: Bool) -> String {
 /// One answer for tonight, then the shelves for when it is not the right one.
 struct WatchNextView: View {
     @Bindable var store: WatchNextStore
+    @Binding var showingSettings: Bool
     @State private var showingError = false
 
     var body: some View {
@@ -252,6 +253,7 @@ struct WatchNextView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Tonight")
+        .settingsButton($showingSettings) // before the page's own button, so the gear stays in its corner
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if store.regenerating || store.data?.refreshing == true {
@@ -519,7 +521,8 @@ private struct PosterCard: View, Equatable {
     @ScaledMetric(relativeTo: .subheadline) private var scaled: CGFloat = 112
     @Environment(\.dynamicTypeSize) private var typeSize
     // past this a poster is as tall as the screen
-    private var width: CGFloat { min(scaled, 180) }
+    private var width: CGFloat { wide == .regular ? min(scaled * 1.5, 220) : min(scaled, 180) }
+    @Environment(\.horizontalSizeClass) private var wide
 
     /// A refresh of the page around it must leave it alone: worked out again, it rebuilds its open
     /// menu, and a tap in that moment is lost.

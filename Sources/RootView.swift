@@ -104,7 +104,7 @@ struct RootView: View {
                 NavigationStack(path: $actionsPath) { ActionsView(store: actions, apps: apps).settingsButton($showingSettings) }
             }
             Tab("Watch", systemImage: "play.tv", value: AppTab.watch) {
-                NavigationStack { WatchNextView(store: watch).settingsButton($showingSettings) }
+                NavigationStack { WatchNextView(store: watch, showingSettings: $showingSettings) }
             }
             Tab("AI", systemImage: "sparkles", value: AppTab.ai) {
                 NavigationStack(path: $aiPath) { AIView(store: ai, background: background, checkup: checkup, books: books).settingsButton($showingSettings) }
