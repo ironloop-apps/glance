@@ -83,7 +83,7 @@ struct BackgroundSections: View {
                 let parts = work.line.components(separatedBy: " · ")
                 Text(parts[0])
                 if parts.count > 1 {
-                    Text(parts.dropFirst().joined(separator: " · ").capitalizedFirst).font(.subheadline).foregroundStyle(.secondary)
+                    Text(parts.dropFirst().joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                 }
                 if let resumes = work.resumesAt, resumes > Date() {
                     Text("Resumes \(DateText.inline(resumes))").font(.subheadline).foregroundStyle(.secondary)
