@@ -46,6 +46,7 @@ struct CheckupView: View {
     let store: CheckupStore
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         Group {
@@ -79,6 +80,8 @@ struct CheckupView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("App check-up")
+        // as the page before it: a large title after a small one is drawn over the list on iPad, and takes its taps
+        .navigationBarTitleDisplayMode(width == .regular && !typeSize.isAccessibilitySize ? .inline : .automatic)
         .pullToRefresh { await store.load() }
         .refreshShortcut { await store.load() }
         .autoRefresh(every: .seconds(30)) {

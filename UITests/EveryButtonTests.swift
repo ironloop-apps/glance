@@ -1174,7 +1174,9 @@ final class EveryButtonTests: XCTestCase {
             // a phone's bar is glass: what lies behind it is measured through it
             let bar = app.tabBars.firstMatch
             let glass = bar.exists ? bar.frame : .null
-            try app.performAccessibilityAudit { issue in
+            // contrast by itself and first: the check of the text sizes moves the page under it
+            for kind in [XCUIAccessibilityAuditType.contrast, .all.subtracting(.contrast)] {
+            try app.performAccessibilityAudit(for: kind) { issue in
                 let label = issue.element.flatMap { $0.exists ? $0.label : nil } ?? "-"
                 let line = "\(name): \(issue.compactDescription) [\(label.prefix(60))]"
                 print("AUDIT \(line)")
@@ -1189,6 +1191,7 @@ final class EveryButtonTests: XCTestCase {
                 if line == "AI: Potentially inaccessible text [-]", bare < 2 { bare += 1; return true }
                 if !Self.accepted.contains(where: { line.contains($0) }) { found.append(line) }
                 return true
+            }
             }
         }
         XCTAssertEqual(found, [])
