@@ -849,8 +849,10 @@ final class EveryButtonTests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         launch("healthy")
         button("Should I buy this?", contains: true).tap()
-        see("Lantern Desk Lamp")
+        see("Look It Up")
         snap("buy-list-landscape")
+        // below the fold of a phone on its side, where the list hasn't made its row yet
+        reach(any("Lantern Desk Lamp", contains: true), "a product asked about before")
         button("Lantern Desk Lamp", contains: true).tap()
         see("Buy it")
         snap("buy-landscape")
