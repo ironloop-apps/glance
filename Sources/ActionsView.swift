@@ -126,6 +126,9 @@ struct ActionGroupView: View {
     var body: some View {
         List {
             if let stale = store.stale { StaleNote(stale) }
+            if group?.isApps == true {
+                Section { NavigationLink("Install apps", value: ActionPlace.installs) }
+            }
             if let actions = group?.actions, !actions.isEmpty {
                 Section {
                     ForEach(actions) { ActionRow(action: $0, store: store).equatable() }

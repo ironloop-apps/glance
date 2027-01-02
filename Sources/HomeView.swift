@@ -323,7 +323,7 @@ struct HomeView: View {
         } else if actions.loaded {
             SectionTitle("Quick actions")
             Card {
-                Text("Open a group in Actions, then swipe an action right or touch and hold it to put it here.")
+                Text("Touch and hold an action in Actions to put it here.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(16)

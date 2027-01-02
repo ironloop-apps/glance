@@ -107,12 +107,13 @@ struct RunSummary {
         }
     }
 
-    static func describe(_ job: Job) -> String {
+    /// Without the reason, where that is told in full below.
+    static func describe(_ job: Job, reason: Bool = true) -> String {
         guard let ended = job.endedAt, !job.isRunning else { return "Running" }
         let when = ended.formatted(.relative(presentation: .named))
         switch job.state {
         case .failed:
-            let why = job.error ?? job.lastLine
+            let why = reason ? job.error ?? job.lastLine : nil
             return why.map { "Failed \(when): \($0)" } ?? "Failed \(when)"
         case .succeeded:
             return "Finished \(when), took \(DateText.duration(ended.timeIntervalSince(job.startedAt)))"
@@ -337,7 +338,7 @@ struct RunOutputView: View {
                     Text("\(Text(job.startedAt, style: .timer)) so far. You can close this, it keeps going.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    Text(RunSummary.describe(job)).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                    Text(RunSummary.describe(job, reason: (job.error ?? "").isEmpty)).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
                 }
                 if let fetchError = fetchError ?? problem {
                     Text(fetchError).font(.subheadline).foregroundStyle(.orange)

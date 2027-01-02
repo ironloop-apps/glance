@@ -221,7 +221,7 @@ struct APIClient {
         try Self.decode(DarkroomState.self, from: try await send(path: "/api/v1/darkroom/series/\(Self.part(series))", method: "DELETE"))
     }
 
-    func photo(_ id: String) async throws -> Data { try await send(path: "/api/v1/darkroom/photo/\(id)", method: "GET") }
+    func photo(_ id: String) async throws -> Data { try await send(path: "/api/v1/darkroom/photo/\(Self.part(id))", method: "GET") }
 
     /// Raw bytes of an authenticated API path, such as a library poster.
     func imageData(path: String) async throws -> Data {

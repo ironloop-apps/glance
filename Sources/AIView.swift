@@ -103,7 +103,7 @@ struct AIView: View {
 
     @ViewBuilder
     private var writing: some View {
-        CheckupSection(store: checkup)
+        CheckupSection(store: checkup, title: twoLists ? "What it does" : "")
         BookPoolSection(store: books)
         BackgroundSections(store: background, assistant: store.status?.active)
     }

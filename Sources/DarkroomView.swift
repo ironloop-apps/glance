@@ -38,7 +38,7 @@ struct DarkroomView: View {
                     Button("Undo", systemImage: "arrow.uturn.backward") { Task { await store.takeBack() } }
                         .disabled(store.last == nil || store.saving)
                 }
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.disabled(store.saving) }
             }
         }
         .preferredColorScheme(.dark)
@@ -82,7 +82,9 @@ struct DarkroomView: View {
         let words = words(photo, in: series)
         return Group {
             if !words.isEmpty {
-                Text(words).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7).glassEffect()
+                Text(words).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(.black.opacity(0.55), in: .capsule) // said, not pressed: no glass
+                    .accessibilityHidden(true) // the photo says it
             }
         }
     }
@@ -127,6 +129,8 @@ struct DarkroomView: View {
                 }
                 .frame(width: 84, height: 108)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                // a wide photo is cut for the eye only: it would take the taps of the one beside it
+                .contentShape(Rectangle())
                 .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white, lineWidth: shown == photo.id ? 3 : 0) }
                 .opacity(kept ? 1 : 0.55)
             }
@@ -141,7 +145,7 @@ struct DarkroomView: View {
                     .font(.title3.weight(.semibold))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.white, kept ? Color.green : .white)
-                    .shadow(radius: 2)
+                    .background { if !kept { Circle().fill(.black.opacity(0.45)) } }
                     .frame(width: 39, height: 39, alignment: .topTrailing)
                     .padding([.top, .trailing], 5)
                     .contentShape(Rectangle())

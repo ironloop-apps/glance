@@ -9,6 +9,8 @@ enum AIPlace: Hashable {
 /// The way into the check-up, on the AI tab. The server without one shows none.
 struct CheckupSection: View {
     let store: CheckupStore
+    /// Where it begins a list of its own, beside one with a title.
+    var title = ""
 
     var body: some View {
         if let checkup = store.checkup {
@@ -22,7 +24,7 @@ struct CheckupSection: View {
                         }
                     }
                 }
-            }
+            } header: { if !title.isEmpty { Text(title) } }
         } else if !store.unsupported, let error = store.loadError {
             Section("App check-up") {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
