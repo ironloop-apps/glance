@@ -6,7 +6,8 @@ let package = Package(
     name: "Glance",
     targets: [
         .target(name: "Glance", path: ".",
-                exclude: ["Tests", "UITests", "ShareExtension", "Soak", "docs", "scripts", "README.md", "project.yml"],
+                exclude: ["Tests", "UITests", "ShareExtension", "Soak", "docs", "scripts", "README.md", "project.yml",
+                          "Shared/BuyAnswerView.swift"],
                 sources: ["Shared", "Sources/Findings.swift", "Sources/ServicesStore.swift", "Sources/ActionsStore.swift",
                           "Sources/AIStore.swift", "Sources/BackgroundStore.swift", "Sources/CheckupStore.swift",
                           "Sources/BookPoolStore.swift", "Sources/ProblemStore.swift", "Sources/AskStore.swift",

@@ -1,4 +1,6 @@
+#if canImport(UIKit)
 import UIKit
+#endif
 import XCTest
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -468,6 +470,7 @@ final class BuyTests: XCTestCase {
         XCTAssertEqual(answer.level, .unknown)
     }
 
+    #if canImport(UIKit)
     func testPictureIsMadeSmall() throws {
         let big = UIGraphicsImageRenderer(size: .init(width: 1500, height: 2500)).pngData { context in
             UIColor.red.setFill()
@@ -478,6 +481,7 @@ final class BuyTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(UIImage(data: small)).size.height, 800, accuracy: 1)
         XCTAssertNil(Picture.small(Data("words".utf8)))
     }
+    #endif
 
     func testLink() throws {
         XCTAssertEqual(Route(url: try XCTUnwrap(URL(string: "glance://buy"))), .buy)

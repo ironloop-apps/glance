@@ -1,6 +1,8 @@
 import Foundation
+#if canImport(ImageIO)
 import ImageIO
 import UniformTypeIdentifiers
+#endif
 
 /// One "Should I buy this?": what was asked, and the answer once it is there.
 struct BuyCheck: Decodable, Identifiable, Equatable {
@@ -78,6 +80,7 @@ extension URL {
 enum Picture {
     /// Any picture as a JPEG that is still easy to read, without unpacking it whole: the share sheet has little memory.
     static func small(_ data: Data, side: Int = 2_000) -> Data? {
+        #if canImport(ImageIO)
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -89,5 +92,8 @@ enum Picture {
         guard let to = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(to, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         return CGImageDestinationFinalize(to) ? out as Data : nil
+        #else
+        return nil // only the logic tests run where there are no pictures
+        #endif
     }
 }
