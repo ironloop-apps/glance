@@ -80,7 +80,7 @@ struct OverviewBoard: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(bad.prefix(3)) { service in
-                        Label(service.name, systemImage: "xmark.circle.fill").foregroundStyle(.red).lineLimit(1)
+                        Label { Text(service.name) } icon: { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }.lineLimit(1)
                     }
                     if let uptime = status.uptime, uptime.total > 0 {
                         Label {

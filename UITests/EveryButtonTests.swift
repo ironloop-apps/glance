@@ -85,6 +85,21 @@ final class EveryButtonTests: XCTestCase {
         title(name, line: line)
     }
 
+    /// The action itself: an iPad has its recent run on the same page, further up.
+    private func action(_ name: String, line: UInt = #line) -> XCUIElement {
+        let first = button(name, contains: true, line: line)
+        return app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).allElementsBoundByIndex.last ?? first
+    }
+
+    /// The one that can be pressed, once it has grown into place.
+    private func pressable(_ all: XCUIElementQuery) -> XCUIElement? {
+        for _ in 0..<10 {
+            if let hit = all.allElementsBoundByIndex.last(where: \.isHittable) { return hit }
+            usleep(400_000)
+        }
+        return nil
+    }
+
     private func leaveGroup() { if !onPad { back() } }
 
     /// The button inside a confirmation, not the one that opened it.
@@ -318,12 +333,12 @@ final class EveryButtonTests: XCTestCase {
         launch("healthy")
         tab("Actions")
         openGroup("Maintenance")
-        button("Refresh index", contains: true).tap()
+        action("Refresh index").tap()
         see("Host agent unreachable")
         snap("action-refused")
         leaveGroup()
         openGroup("Backups")
-        button("Retry weekly backup", contains: true).tap()
+        action("Retry weekly backup").tap()
         confirm("Retry weekly backup")
         see("Failed with code 1", 15)
         see("offsite: connection refused")
@@ -382,7 +397,7 @@ final class EveryButtonTests: XCTestCase {
         // the iPad keeps the other tab's row around, with a swipe button of the same name
         let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove from Home"))
         XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 5))
-        let open = remove.allElementsBoundByIndex.last(where: \.isHittable)
+        let open = pressable(remove)
         XCTAssertNotNil(open)
         if let open { staysStill(open) }
         XCTAssertNotNil(open?.tap())
@@ -412,7 +427,7 @@ final class EveryButtonTests: XCTestCase {
         button("Pause filtering 5 min", contains: true).press(forDuration: 1.2)
         let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove from Home"))
         XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 5))
-        let open = remove.allElementsBoundByIndex.last(where: \.isHittable)
+        let open = pressable(remove)
         XCTAssertNotNil(open)
         snap("menu-while-running")
         if let open { staysStill(open) }
@@ -431,14 +446,14 @@ final class EveryButtonTests: XCTestCase {
     func testInstallApps() {
         launch("healthy")
         tab("Actions")
-        button("Apps", contains: true).tap()
+        button(onPad ? "Install apps" : "Apps", contains: true).tap()
         title("Install apps")
         see("Reader")
         snap("apps")
         button("Update ", contains: true).tap()
         see("Fetching and signing")
         back()
-        button("Apps", contains: true).tap()
+        button(onPad ? "Install apps" : "Apps", contains: true).tap()
         see("Updated, ready to install", 15)
         snap("apps-updated")
         button("Choose a build", contains: true).tap()
@@ -1017,7 +1032,8 @@ final class EveryButtonTests: XCTestCase {
     private func problemAndAskTour(_ suffix: String = "") {
         launch()
         title("2 problems")
-        see("Ask your home")
+        // on its side the row is below the edge, and isn't there before it comes near
+        button("Ask your home", contains: true)
         snapAsk("ask-01-home", suffix)
 
         button("scraper is unhealthy", contains: true).tap()
@@ -1183,7 +1199,7 @@ final class EveryButtonTests: XCTestCase {
             if !one.waitForExistence(timeout: 3) { app.swipeUp() }
             XCTAssertTrue(one.waitForExistence(timeout: 5), "\(account), \(limit)")
             let words = one.value as? String ?? ""
-            XCTAssertTrue(words.hasPrefix("\(used)% used") && words.contains("Resets") == resets, "\(account), \(limit): \(words)")
+            XCTAssertTrue(words.hasPrefix("\(used)% used") && words.contains("resets") == resets, "\(account), \(limit): \(words)")
         }
     }
 
