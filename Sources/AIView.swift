@@ -24,6 +24,8 @@ struct AIView: View {
                         List { answering }.readableList()
                         List { writing }.readableList()
                     }
+                    // a hard edge would fill only the half of the bar above the list that was scrolled
+                    .scrollEdgeEffectStyle(.soft, for: .top)
                 } else {
                     List { answering; writing }.readableList()
                 }
