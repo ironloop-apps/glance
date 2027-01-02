@@ -124,6 +124,7 @@ struct RootView: View {
             await checkup.load()
             await history.load()
             await buy.load()
+            await darkroom.load()
         }
         .onOpenURL { url in
             guard let route = Route(url: url) else { return }
@@ -136,7 +137,8 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $showingBuy, onDismiss: { buyPath = [] }) { BuySheet(store: buy, path: $buyPath) }
-        .fullScreenCover(isPresented: $showingDarkroom) { DarkroomView(store: darkroom) }
+        // What was put off comes again the next time.
+        .fullScreenCover(isPresented: $showingDarkroom, onDismiss: { darkroom.startOver() }) { DarkroomView(store: darkroom) }
         // the list of actions waits a minute between tries; the server just came back
         .onChange(of: status.fresh) { _, fresh in
             if fresh, !actions.loaded { Task { await actions.load() } }

@@ -5,6 +5,7 @@ struct DarkroomView: View {
     let store: DarkroomStore
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var shown: String?
     @State private var keep: Set<String> = []
     @State private var zoom = PhotoZoom()
@@ -56,8 +57,9 @@ struct DarkroomView: View {
 
     private func sitting(_ series: PhotoSeries) -> some View {
         let photo = series.photos.first { $0.id == shown } ?? series.photos[0]
+        let number = (series.photos.firstIndex { $0.id == photo.id } ?? 0) + 1
         return VStack(spacing: 12) {
-            ZoomedPhoto(image: pictures.images[photo.id], failed: pictures.failed.contains(photo.id), zoom: $zoom,
+            ZoomedPhoto(image: pictures.images[photo.id], label: label(photo, number: number, of: series), failed: pictures.failed.contains(photo.id), zoom: $zoom,
                         move: { move($0, in: series) }, retry: { pictures.fetch([photo.id], from: store) })
                 .overlay(alignment: .bottomLeading) { caption(photo, in: series).padding(12) }
                 .overlay(alignment: .bottomTrailing) { face(photo).padding(12) }
@@ -67,8 +69,17 @@ struct DarkroomView: View {
         }
     }
 
+    private func words(_ photo: PhotoSeries.Photo, in series: PhotoSeries) -> String {
+        photo.id == series.best ? (series.sure ? "Sharpest" : "Suggested") : photo.note ?? ""
+    }
+
+    private func label(_ photo: PhotoSeries.Photo, number: Int, of series: PhotoSeries) -> String {
+        let said = words(photo, in: series)
+        return "Photo \(number) of \(series.photos.count)" + (said.isEmpty ? "" : ", \(said)")
+    }
+
     private func caption(_ photo: PhotoSeries.Photo, in series: PhotoSeries) -> some View {
-        let words = photo.id == series.best ? (series.sure ? "Sharpest" : "Suggested") : photo.note ?? ""
+        let words = words(photo, in: series)
         return Group {
             if !words.isEmpty {
                 Text(words).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7).glassEffect()
@@ -78,7 +89,7 @@ struct DarkroomView: View {
 
     @ViewBuilder
     private func face(_ photo: PhotoSeries.Photo) -> some View {
-        if let close = PhotoZoom.face(photo.faces) {
+        if pictures.images[photo.id] != nil, let close = PhotoZoom.face(photo.faces) {
             Button(zoom.isOn ? "Whole photo" : "Face", systemImage: zoom.isOn ? "arrow.down.right.and.arrow.up.left" : "face.smiling") {
                 withAnimation(.snappy) { zoom = zoom.isOn ? PhotoZoom() : close }
             }
@@ -120,7 +131,7 @@ struct DarkroomView: View {
                 .opacity(kept ? 1 : 0.55)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Photo \(number) of \(series.photos.count)" + (photo.note.map { ", \($0)" } ?? ""))
+            .accessibilityLabel(label(photo, number: number, of: series))
             .accessibilityAddTraits(shown == photo.id ? .isSelected : [])
             Button {
                 if kept { keep.remove(photo.id) } else { keep.insert(photo.id) }
@@ -131,7 +142,7 @@ struct DarkroomView: View {
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.white, kept ? Color.green : .white)
                     .shadow(radius: 2)
-                    .frame(width: 44, height: 44, alignment: .topTrailing)
+                    .frame(width: 39, height: 39, alignment: .topTrailing)
                     .padding([.top, .trailing], 5)
                     .contentShape(Rectangle())
             }
@@ -144,9 +155,11 @@ struct DarkroomView: View {
 
     private func buttons(_ series: PhotoSeries) -> some View {
         let spare = series.photos.count - keep.count
-        return HStack(spacing: 12) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             Button("Later") { withAnimation { store.putOff(series) } }
                 .buttonStyle(.glass)
+                .disabled(store.saving)
             Button {
                 Task { _ = await store.keep(keep, of: series) }
             } label: {
@@ -210,16 +223,20 @@ final class PictureShelf {
 /// One photo, as large as fits. Zoomed in, the same place stays in view on the next one, to compare them.
 private struct ZoomedPhoto: View {
     let image: UIImage?
+    let label: String
     let failed: Bool
     @Binding var zoom: PhotoZoom
     let move: (Int) -> Void
     let retry: () -> Void
-    @State private var before: PhotoZoom?
+    /// How far this touch has been followed. Only what is new is added, so a pinch and a drag can go on together.
+    @State private var dragged = CGSize.zero
+    @State private var pinched: CGFloat = 1
+    @State private var zoomed = false
 
     var body: some View {
         GeometryReader { space in
             Group {
-                if let image {
+                if let image, space.size.width > 0, space.size.height > 0, image.size.width > 0, image.size.height > 0 {
                     let fit = min(space.size.width / image.size.width, space.size.height / image.size.height)
                     let size = CGSize(width: image.size.width * fit, height: image.size.height * fit)
                     Image(uiImage: image).resizable()
@@ -235,8 +252,9 @@ private struct ZoomedPhoto: View {
                             }
                         }
                         .accessibilityElement()
-                        .accessibilityLabel("Photo")
+                        .accessibilityLabel(label)
                         .accessibilityAddTraits(.isImage)
+                        .accessibilityAdjustableAction { move($0 == .increment ? 1 : -1) }
                 } else if failed {
                     Button("Load Again", systemImage: "arrow.clockwise", action: retry).buttonStyle(.glass)
                         .frame(width: space.size.width, height: space.size.height)
@@ -246,32 +264,34 @@ private struct ZoomedPhoto: View {
             }
         }
         .clipped()
+        .onChange(of: image) { (dragged, pinched, zoomed) = (.zero, 1, false) }
     }
 
     private func drag(_ size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { d in
+                let step = CGSize(width: d.translation.width - dragged.width, height: d.translation.height - dragged.height)
+                dragged = d.translation
                 guard zoom.isOn else { return }
-                let from = before ?? zoom
-                before = from
-                zoom = PhotoZoom(scale: zoom.scale, x: from.x - d.translation.width / (size.width * zoom.scale),
-                                 y: from.y - d.translation.height / (size.height * zoom.scale)).held()
+                zoomed = true
+                zoom = PhotoZoom(scale: zoom.scale, x: zoom.x - step.width / (size.width * zoom.scale),
+                                 y: zoom.y - step.height / (size.height * zoom.scale)).held()
             }
             .onEnded { d in
-                if before == nil, !zoom.isOn, abs(d.translation.width) > 50, abs(d.translation.width) > abs(d.translation.height) {
+                if !zoomed, !zoom.isOn, abs(d.translation.width) > 50, abs(d.translation.width) > abs(d.translation.height) {
                     move(d.translation.width < 0 ? 1 : -1)
                 }
-                before = nil
+                (dragged, zoomed) = (.zero, false)
             }
     }
 
     private var pinch: some Gesture {
         MagnifyGesture()
             .onChanged { m in
-                let from = before ?? zoom
-                before = from
-                zoom = PhotoZoom(scale: from.scale * m.magnification, x: from.x, y: from.y).held()
+                let step = m.magnification / pinched
+                (pinched, zoomed) = (m.magnification, true)
+                zoom = PhotoZoom(scale: zoom.scale * step, x: zoom.x, y: zoom.y).held()
             }
-            .onEnded { _ in before = nil }
+            .onEnded { _ in (pinched, zoomed) = (1, dragged != .zero) }
     }
 }

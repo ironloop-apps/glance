@@ -50,7 +50,7 @@ final class DarkroomStore {
     var current: PhotoSeries? { waiting.first }
     /// Fetched ahead, so that the next one is there at once.
     var next: PhotoSeries? { waiting.dropFirst().first }
-    private var waiting: [PhotoSeries] { state?.series.filter { !later.contains($0.id) } ?? [] }
+    private var waiting: [PhotoSeries] { state?.series.filter { !later.contains($0.id) && !$0.photos.isEmpty } ?? [] }
     var hasPutOff: Bool { !later.isEmpty }
 
     @MainActor
@@ -72,7 +72,10 @@ final class DarkroomStore {
         let kept = series.photos.map(\.id).filter(ids.contains)
         guard !kept.isEmpty else { return false }
         let ok = await change { try await $0.keepPhotos(kept, of: series.id) }
-        if ok { last = series }
+        if ok {
+            last = series
+            later.remove(series.id)
+        }
         return ok
     }
 

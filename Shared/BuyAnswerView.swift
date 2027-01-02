@@ -80,12 +80,12 @@ struct BuyAnswerView: View {
                 .padding(.vertical, 4)
                 .accessibilityElement(children: .combine)
             } footer: {
-                Text("About a minute. You can close this, the answer waits in Glance.")
+                Text(store.loadError.map { "No news from the server: \($0)" } ?? "About a minute. You can close this, the answer waits in Glance.")
             }
         case .failed:
             Section {
                 Label(check.error ?? "No answer this time.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                Button("Try Again") { Task { await store.again(check.id) } }
+                Button("Try Again") { Task { await store.again(check.id) } }.disabled(store.starting)
             } header: {
                 if check.answer == nil { Text(check.title) }
             }

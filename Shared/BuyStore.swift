@@ -74,7 +74,12 @@ final class BuyStore {
     }
 
     @MainActor
-    func again(_ id: String) async { _ = await change { try await $0.buyAgain(id) } }
+    func again(_ id: String) async {
+        guard !starting else { return }
+        starting = true
+        defer { starting = false }
+        _ = await change { try await $0.buyAgain(id) }
+    }
 
     @MainActor
     private func change(_ ask: (APIClient) async throws -> BuyCheck) async -> BuyCheck? {

@@ -241,12 +241,16 @@ private struct ThingsPage: View {
                         saving = false
                     }
                 }
-                .disabled(saving || trimmed == store.things)
+                .disabled(saving || !store.loaded || trimmed == store.things)
             }
         }
         .onAppear {
             guard !shown else { return }
             (text, shown) = (store.things, true)
+        }
+        // Opened before the list had come: not to be saved over it empty.
+        .onChange(of: store.things) { old, new in
+            if text == old { text = new }
         }
     }
 }

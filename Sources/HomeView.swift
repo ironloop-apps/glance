@@ -143,7 +143,9 @@ struct HomeView: View {
         async let m = ai.load()
         async let c = checkup.load()
         async let h = history.load()
-        _ = await (s, a, m, c, h)
+        async let b: Void = buy.load()
+        async let d: Void = darkroom.load()
+        _ = await (s, a, m, c, h, b, d)
     }
 
     private func offline(_ problem: String) -> some View {
