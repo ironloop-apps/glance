@@ -116,7 +116,7 @@ struct BackupRow: View, Equatable {
     }
 }
 
-fileprivate struct BackupSymbol: View {
+struct BackupSymbol: View {
     let result: BackupResult
 
     var body: some View {

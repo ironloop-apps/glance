@@ -76,6 +76,17 @@ final class EveryButtonTests: XCTestCase {
         (inSidebar.exists ? inSidebar : button(name, line: line)).tap()
     }
 
+    private var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// A phone opens a group of actions; an iPad shows them all.
+    private func openGroup(_ name: String, line: UInt = #line) {
+        if onPad { return title("Actions", line: line) }
+        button(name, contains: true, line: line).tap()
+        title(name, line: line)
+    }
+
+    private func leaveGroup() { if !onPad { back() } }
+
     /// The button inside a confirmation, not the one that opened it.
     private func confirm(_ label: String, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(8)
@@ -243,7 +254,7 @@ final class EveryButtonTests: XCTestCase {
         launch("healthy")
         title("All good")
         tab("Actions")
-        button("Backups", contains: true).tap()
+        openGroup("Backups")
         button("Run backup now", contains: true).tap()
         confirm("Run backup now")
         see("step", 15)
@@ -259,7 +270,7 @@ final class EveryButtonTests: XCTestCase {
         button("Cancel").tap()
         XCTAssertTrue(address.waitForNonExistence(timeout: 5))
         tab("Actions")
-        title("Backups")
+        title(onPad ? "Actions" : "Backups")
         tab("Home")
         button("Settings").tap()
         XCTAssertTrue(address.waitForExistence(timeout: 5))
@@ -284,8 +295,7 @@ final class EveryButtonTests: XCTestCase {
         see("Backups")
         XCTAssertFalse(any("AI: use", contains: true).exists, "switching AI has its own tab")
         snap("actions")
-        button("Backups", contains: true).tap()
-        title("Backups")
+        openGroup("Backups")
         snap("actions-group")
         button("Run backup now", contains: true).tap()
         confirm("Run backup now")
@@ -297,7 +307,7 @@ final class EveryButtonTests: XCTestCase {
         // on a slow machine it was over before the sheet closed
         see("inished", 15)
         snap("bar-finished")
-        back()
+        leaveGroup()
         see("Finished")
         button("Run backup now, Finished", contains: true).tap() // the recent run, not its group
         see("all done")
@@ -307,12 +317,12 @@ final class EveryButtonTests: XCTestCase {
     func testRunsThatFail() {
         launch("healthy")
         tab("Actions")
-        button("Maintenance", contains: true).tap()
+        openGroup("Maintenance")
         button("Refresh index", contains: true).tap()
         see("Host agent unreachable")
         snap("action-refused")
-        back()
-        button("Backups", contains: true).tap()
+        leaveGroup()
+        openGroup("Backups")
         button("Retry weekly backup", contains: true).tap()
         confirm("Retry weekly backup")
         see("Failed with code 1", 15)
@@ -360,9 +370,9 @@ final class EveryButtonTests: XCTestCase {
     func testPutOnHome() {
         launch("healthy")
         tab("Actions")
-        button("Maintenance", contains: true).tap()
+        openGroup("Maintenance")
         let row = button("Restart player", contains: true)
-        row.swipeRight()
+        if onPad { row.press(forDuration: 1.2) } else { row.swipeRight() }
         snap("swipe-pin")
         if app.buttons["Add to Home"].waitForExistence(timeout: 2) { app.buttons["Add to Home"].tap() }
         tab("Home")

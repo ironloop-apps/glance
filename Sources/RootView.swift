@@ -87,7 +87,7 @@ struct RootView: View {
                 NavigationStack(path: $homePath) {
                     HomeView(status: status, services: services, actions: actions, ai: ai, checkup: checkup,
                              problems: problems, ask: ask, buy: buy, darkroom: darkroom, history: history,
-                             showingSettings: $showingSettings, settingsEdited: $settingsEdited,
+                             showingSettings: $showingSettings,
                              open: { if homePath.last != $0 { homePath.append($0) } },
                              replaceTop: { place in
                                  if !homePath.isEmpty { homePath[homePath.count - 1] = place }
@@ -96,18 +96,18 @@ struct RootView: View {
                              openBuy: { showingBuy = true },
                              openDarkroom: { showingDarkroom = true },
                              openAI: { tab = .ai; aiPath = [] },
-                             openCheckup: { tab = .ai; aiPath = [.checkup] },
-                             settingsClosed: closeSettings)
+                             openCheckup: { tab = .ai; aiPath = [.checkup] })
+                        .settingsButton($showingSettings)
                 }
             }
             Tab("Actions", systemImage: "bolt", value: AppTab.actions) {
-                NavigationStack(path: $actionsPath) { ActionsView(store: actions, apps: apps) }
+                NavigationStack(path: $actionsPath) { ActionsView(store: actions, apps: apps).settingsButton($showingSettings) }
             }
             Tab("Watch", systemImage: "play.tv", value: AppTab.watch) {
-                NavigationStack { WatchNextView(store: watch) }
+                NavigationStack { WatchNextView(store: watch).settingsButton($showingSettings) }
             }
             Tab("AI", systemImage: "sparkles", value: AppTab.ai) {
-                NavigationStack(path: $aiPath) { AIView(store: ai, background: background, checkup: checkup, books: books) }
+                NavigationStack(path: $aiPath) { AIView(store: ai, background: background, checkup: checkup, books: books).settingsButton($showingSettings) }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -130,6 +130,7 @@ struct RootView: View {
             guard let route = Route(url: url) else { return }
             Task { await follow(route) }
         }
+        .sheet(isPresented: $showingSettings, onDismiss: closeSettings) { SettingsView(settings: .shared, edited: $settingsEdited) }
         .sheet(item: $actions.shown) { RunSheet(run: $0, store: actions) }
         .sheet(isPresented: $showingAsk) {
             AskSheet(store: ask, problems: problems, findings: homeFindings) { place in

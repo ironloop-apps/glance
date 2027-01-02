@@ -13,7 +13,7 @@ struct AIView: View {
         Group {
             if !AppSettings.shared.isConfigured {
                 ContentUnavailableView("Not connected", systemImage: "sparkles",
-                                       description: Text("Add the server in Settings on Home first."))
+                                       description: Text("Add the server in Settings first."))
             } else if showList {
                 List {
                     if store.status != nil {
@@ -64,7 +64,6 @@ struct AIView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("AI")
-        .navigationSubtitle("Answers for every app at home")
         .navigationDestination(for: AIPlace.self) { place in
             switch place {
             case .checkup: CheckupView(store: checkup)

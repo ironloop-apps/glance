@@ -141,7 +141,7 @@ struct AppsView: View {
                 ContentUnavailableView(
                     "App installs not set up",
                     systemImage: "square.and.arrow.down",
-                    description: Text("Add the address and key under App installs in Settings, on the Home tab.")
+                    description: Text("Add the address and key under App installs in Settings.")
                 )
             } else {
                 list

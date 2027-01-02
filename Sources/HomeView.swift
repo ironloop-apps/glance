@@ -14,7 +14,6 @@ struct HomeView: View {
     let darkroom: DarkroomStore
     let history: HistoryStore
     @Binding var showingSettings: Bool
-    @Binding var settingsEdited: Bool
     let open: (HomePlace) -> Void
     let replaceTop: (HomePlace) -> Void
     let openAsk: () -> Void
@@ -22,7 +21,6 @@ struct HomeView: View {
     let openDarkroom: () -> Void
     let openAI: () -> Void
     let openCheckup: () -> Void
-    let settingsClosed: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -35,19 +33,38 @@ struct HomeView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
-                }
-            }
             .refreshShortcut(refresh)
-            .sheet(isPresented: $showingSettings, onDismiss: settingsClosed) { SettingsView(settings: settings, edited: $settingsEdited) }
             .navigationDestination(for: HomePlace.self) { place in
                 destination(place)
             }
     }
 
     private var connected: Bool { settings.isConfigured }
+    /// Room for cards beside each other. The largest text needs the whole width for a line.
+    private var board: Bool { horizontalSizeClass == .regular && !typeSize.isAccessibilitySize }
+
+    /// Still pressable while checking; that is often why the app was opened.
+    private var presses: some View {
+        quickActions
+            .disabled(status.problem != nil)
+            .opacity(status.problem == nil ? 1 : 0.5)
+    }
+
+    private var asksHome: Bool { connected && !ask.unsupported && !history.unsupported }
+    private var shops: Bool { connected && buy.loaded && !buy.unsupported }
+    private var sortsPhotos: Bool { connected && darkroom.state != nil && !darkroom.unsupported }
+
+    @ViewBuilder
+    private var tools: some View {
+        if asksHome || shops || sortsPhotos {
+            SectionTitle("Tools")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 14)], spacing: 14) {
+                if asksHome { ToolTile(symbol: "sparkle.magnifyingglass", color: AreaColor.ai, name: "Ask your home", detail: "What happened, and why", open: openAsk) }
+                if shops { ToolTile(symbol: "cart.fill", color: AreaColor.shopping, name: "Should I buy this?", detail: buy.working ? "Looking it up…" : "Price and complaints", open: openBuy) }
+                if sortsPhotos { ToolTile(symbol: "photo.stack.fill", color: AreaColor.photos, name: "Darkroom", detail: darkroom.line, open: openDarkroom) }
+            }
+        }
+    }
 
     private var findings: [Finding] {
         guard let current = status.status else { return [] }
@@ -99,13 +116,16 @@ struct HomeView: View {
                     } else if let problem = status.problem {
                         offline(problem)
                     }
-                    askRow
-                    // still pressable while checking; that is often why the app was opened
-                    quickActions
-                        .disabled(status.problem != nil)
-                        .opacity(status.problem == nil ? 1 : 0.5)
-                    // old numbers must not look like current ones
-                    overview(current).opacity(status.fresh ? 1 : 0.5)
+                    if board {
+                        OverviewBoard(status: current, open: open).opacity(status.fresh ? 1 : 0.5).padding(.top, 4)
+                        presses
+                        tools
+                    } else {
+                        askRow
+                        presses
+                        // old numbers must not look like current ones
+                        overview(current).opacity(status.fresh ? 1 : 0.5)
+                    }
                 }
                 .frame(maxWidth: .readable)
                 .padding(.horizontal)
@@ -228,9 +248,7 @@ struct HomeView: View {
 
     @ViewBuilder
     private var askRow: some View {
-        let home = connected && !ask.unsupported && !history.unsupported
-        let shop = connected && buy.loaded && !buy.unsupported
-        let photos = connected && darkroom.state != nil && !darkroom.unsupported
+        let home = asksHome, shop = shops, photos = sortsPhotos
         if home || shop || photos {
             Card {
                 VStack(spacing: 0) {

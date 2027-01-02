@@ -233,7 +233,7 @@ struct WatchNextView: View {
                 ContentUnavailableView(
                     "Not connected",
                     systemImage: "play.tv",
-                    description: Text("Add the server in Settings on Home first.")
+                    description: Text("Add the server in Settings first.")
                 )
             } else if let data = store.data {
                 content(data)

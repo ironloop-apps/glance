@@ -69,7 +69,7 @@ struct CheckupView: View {
                 }
             } else if !store.isConfigured {
                 ContentUnavailableView("Not connected", systemImage: "stethoscope",
-                                       description: Text("Add the server in Settings on Home first."))
+                                       description: Text("Add the server in Settings first."))
             } else {
                 ProgressView().controlSize(.large)
             }

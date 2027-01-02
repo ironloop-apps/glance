@@ -5,18 +5,28 @@ struct ActionsView: View {
     let store: ActionsStore
     let apps: SideloadStore
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var width
     @State private var query = ""
     @State private var searching = false
 
     var body: some View {
         Group {
             if AppSettings.shared.isConfigured {
-                list
+                if width == .regular, !typeSize.isAccessibilitySize, query.isEmpty { ActionsBoard(store: store) } else { list }
             } else {
                 ContentUnavailableView("Not connected", systemImage: "bolt",
-                                       description: Text("Add the server in Settings on Home first."))
+                                       description: Text("Add the server in Settings first."))
             }
         }
+        .overlay {
+            if AppSettings.shared.isConfigured, query.isEmpty, !store.loaded, store.loadError == nil {
+                ProgressView().controlSize(.large)
+            }
+        }
+        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search actions")
+        .pullToRefresh { await store.load() }
+        .refreshShortcut { await store.load() }
+        .searchShortcut($searching)
         .navigationTitle("Actions")
         .navigationDestination(for: ActionPlace.self) { place in
             switch place {
@@ -40,16 +50,7 @@ struct ActionsView: View {
                 results
             }
         }
-        .overlay {
-            if query.isEmpty, !store.loaded, store.loadError == nil {
-                ProgressView().controlSize(.large)
-            }
-        }
         .readableList()
-        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search actions")
-        .pullToRefresh { await store.load() }
-        .refreshShortcut { await store.load() }
-        .searchShortcut($searching)
     }
 
     private var groups: some View {
