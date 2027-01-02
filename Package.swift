@@ -12,7 +12,7 @@ let package = Package(
                           "Sources/AIStore.swift", "Sources/BackgroundStore.swift", "Sources/CheckupStore.swift",
                           "Sources/BookPoolStore.swift", "Sources/ProblemStore.swift", "Sources/AskStore.swift",
                           "Sources/HistoryStore.swift", "Sources/Route.swift", "Sources/SampleData.swift",
-                          "Sources/SampleServer.swift"]),
+                          "Sources/SampleServer.swift", "Sources/SamplePhoto.swift"]),
         .testTarget(name: "GlanceTests", dependencies: ["Glance"], path: "Tests"),
     ]
 )

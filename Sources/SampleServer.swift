@@ -23,6 +23,7 @@ actor SampleServer {
     private var buyThings = "Desktop PC with Linux\nA phone and a tablet"
     private var buyDone = Date.distantPast
     private var buyAsked = false
+    private var photoKeep: [String: Int] = [:]
     private var watch = SampleData.object(SampleData.watchNextJSON)
     private var picksDone: Date?
     private var filterPaused = false
@@ -114,11 +115,33 @@ actor SampleServer {
                 ? json(["target": "book", "ok": false, "detail": "Couldn't add the book. The file may be damaged."], code: 502)
                 : json(["target": parts[3], "ok": true])
         case (_, _) where path.hasPrefix("/api/v1/buy"): return try await buy(request.httpMethod ?? "GET", parts, body)
+        case (_, _) where path.hasPrefix("/api/v1/darkroom"): return try await photos(request.httpMethod ?? "GET", parts, body)
         case (_, _) where path.hasPrefix("/api/v1/checkup"): return try await checkup(request.httpMethod ?? "GET", parts, body)
         case (_, _) where path.hasPrefix("/api/v1/house/"): return try await homeFeature(request.httpMethod ?? "GET", request: request, path: path, body: body)
         default:
             return try await more(request.httpMethod ?? "GET", path, parts, body)
         }
+    }
+
+    private func photos(_ method: String, _ parts: [String], _ body: Object) async throws -> (Data, Int) {
+        if SampleMode.has("older") { return text(404, "404 page not found") }
+        if parts.count > 4, parts[3] == "photo" { return (SamplePhoto.data(parts[4]), 200) }
+        if parts.count > 4, parts[3] == "series" {
+            try await pause(0.3)
+            photoKeep[parts[4]] = method == "PUT" ? (body["keep"] as? [String])?.count ?? 1 : nil
+        }
+        let sizes = [4, 2, 3]
+        let all: [Object] = sizes.indices.map { n in
+            let list: [Object] = (0..<sizes[n]).map { i in
+                var p: Object = ["id": "s\(n)p\(i)", "size": 4_200_000, "faces": n == 1 ? [] : [[0.42, 0.28, 0.58, 0.48]]]
+                if i != 1 { p["note"] = i == 0 ? "Faces softer" : "Faces blurred" }
+                return p
+            }
+            return ["id": "s\(n)", "taken": "2026-08-1\(n)T17:30:00Z", "best": "s\(n)p1", "sure": n != 1, "photos": list]
+        }
+        let open = all.filter { photoKeep[$0["id"] as? String ?? ""] == nil }
+        let spares = sizes.indices.reduce(0) { sum, n in sum + (photoKeep["s\(n)"].map { sizes[n] - $0 } ?? 0) }
+        return json(["left": open.count, "done": photoKeep.count, "spares": spares, "spareSize": spares * 4_200_000, "series": open])
     }
 
     private func buy(_ method: String, _ parts: [String], _ body: Object) async throws -> (Data, Int) {

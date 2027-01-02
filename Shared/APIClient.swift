@@ -210,6 +210,19 @@ struct APIClient {
         return try Self.decode(WatchRequestResult.self, from: data)
     }
 
+    func darkroom() async throws -> DarkroomState { try await get("/api/v1/darkroom") }
+
+    func keepPhotos(_ ids: [String], of series: String) async throws -> DarkroomState {
+        try Self.decode(DarkroomState.self, from: try await send(path: "/api/v1/darkroom/series/\(Self.part(series))", method: "PUT",
+                                                                 body: try JSONEncoder().encode(["keep": ids])))
+    }
+
+    func chooseAgain(_ series: String) async throws -> DarkroomState {
+        try Self.decode(DarkroomState.self, from: try await send(path: "/api/v1/darkroom/series/\(Self.part(series))", method: "DELETE"))
+    }
+
+    func photo(_ id: String) async throws -> Data { try await send(path: "/api/v1/darkroom/photo/\(id)", method: "GET") }
+
     /// Raw bytes of an authenticated API path, such as a library poster.
     func imageData(path: String) async throws -> Data {
         try await send(path: path, method: "GET")

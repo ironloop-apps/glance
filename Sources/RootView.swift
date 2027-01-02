@@ -46,6 +46,8 @@ struct RootView: View {
     @State private var showingSettings = false
     @State private var showingAsk = false
     @State private var showingBuy = false
+    @State private var darkroom = DarkroomStore()
+    @State private var showingDarkroom = false
 
     /// Set by a link: the action it asks about, once the list has loaded.
     @State private var linked: HomelabAction?
@@ -84,7 +86,7 @@ struct RootView: View {
             Tab("Home", systemImage: "house", value: AppTab.home) {
                 NavigationStack(path: $homePath) {
                     HomeView(status: status, services: services, actions: actions, ai: ai, checkup: checkup,
-                             problems: problems, ask: ask, buy: buy, history: history,
+                             problems: problems, ask: ask, buy: buy, darkroom: darkroom, history: history,
                              showingSettings: $showingSettings, settingsEdited: $settingsEdited,
                              open: { if homePath.last != $0 { homePath.append($0) } },
                              replaceTop: { place in
@@ -92,6 +94,7 @@ struct RootView: View {
                              },
                              openAsk: { showingAsk = true },
                              openBuy: { showingBuy = true },
+                             openDarkroom: { showingDarkroom = true },
                              openAI: { tab = .ai; aiPath = [] },
                              openCheckup: { tab = .ai; aiPath = [.checkup] },
                              settingsClosed: closeSettings)
@@ -133,11 +136,13 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $showingBuy, onDismiss: { buyPath = [] }) { BuySheet(store: buy, path: $buyPath) }
+        .fullScreenCover(isPresented: $showingDarkroom) { DarkroomView(store: darkroom) }
         // the list of actions waits a minute between tries; the server just came back
         .onChange(of: status.fresh) { _, fresh in
             if fresh, !actions.loaded { Task { await actions.load() } }
             if fresh, !history.loaded { Task { await history.load() } }
             if fresh, !buy.loaded { Task { await buy.load() } }
+            if fresh, darkroom.state == nil { Task { await darkroom.load() } }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { pendingLink = nil }
@@ -259,7 +264,7 @@ struct RootView: View {
     }
 
     private var covered: Bool {
-        showingSettings || showingAsk || showingBuy || actions.shown != nil || watch.detail != nil
+        showingSettings || showingAsk || showingBuy || showingDarkroom || actions.shown != nil || watch.detail != nil
             || linked != nil || unknownLink != nil || unavailableLink != nil || showingRestartError
     }
 
@@ -274,6 +279,7 @@ struct RootView: View {
         let covered = self.covered
         showingSettings = false
         showingAsk = false
+        showingDarkroom = false
         // what is being typed or looked at there stays
         if route != .buy { showingBuy = false }
         actions.shown = nil

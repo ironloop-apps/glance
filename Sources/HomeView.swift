@@ -11,6 +11,7 @@ struct HomeView: View {
     let problems: ProblemStore
     let ask: AskStore
     let buy: BuyStore
+    let darkroom: DarkroomStore
     let history: HistoryStore
     @Binding var showingSettings: Bool
     @Binding var settingsEdited: Bool
@@ -18,6 +19,7 @@ struct HomeView: View {
     let replaceTop: (HomePlace) -> Void
     let openAsk: () -> Void
     let openBuy: () -> Void
+    let openDarkroom: () -> Void
     let openAI: () -> Void
     let openCheckup: () -> Void
     let settingsClosed: () -> Void
@@ -226,7 +228,8 @@ struct HomeView: View {
     private var askRow: some View {
         let home = connected && !ask.unsupported && !history.unsupported
         let shop = connected && buy.loaded && !buy.unsupported
-        if home || shop {
+        let photos = connected && darkroom.state != nil && !darkroom.unsupported
+        if home || shop || photos {
             Card {
                 VStack(spacing: 0) {
                     if home {
@@ -241,6 +244,12 @@ struct HomeView: View {
                         Button(action: openBuy) {
                             InfoRow(icon: "cart.fill", area: AreaColor.shopping, title: "Should I buy this?",
                                     detail: buy.working ? "Looking it up…" : "") { Chevron() }
+                        }
+                    }
+                    if photos, home || shop { rowDivider }
+                    if photos {
+                        Button(action: openDarkroom) {
+                            InfoRow(icon: "photo.stack.fill", area: AreaColor.photos, title: "Darkroom", detail: darkroom.line) { Chevron() }
                         }
                     }
                 }

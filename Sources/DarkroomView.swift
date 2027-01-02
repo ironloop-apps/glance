@@ -1,0 +1,277 @@
+import SwiftUI
+
+/// Alike photos, one series at a time: the sharpest is picked already, a tap keeps others too.
+struct DarkroomView: View {
+    let store: DarkroomStore
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var shown: String?
+    @State private var keep: Set<String> = []
+    @State private var zoom = PhotoZoom()
+    @State private var pictures = PictureShelf()
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.unsupported {
+                    ContentUnavailableView("Not on this server yet", systemImage: "photo.stack",
+                                           description: Text("The server does not sort photos yet."))
+                } else if let series = store.current {
+                    sitting(series)
+                } else if let state = store.state {
+                    finished(state)
+                } else if let why = store.loadError {
+                    ContentUnavailableView {
+                        Label("No answer", systemImage: "wifi.exclamationmark")
+                    } description: { Text(why) } actions: { Button("Try Again") { Task { await store.load() } } }
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("Darkroom")
+            .navigationSubtitle(store.state.map { $0.left == 0 ? "" : "\($0.left.formatted()) to go" } ?? "")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Undo", systemImage: "arrow.uturn.backward") { Task { await store.takeBack() } }
+                        .disabled(store.last == nil || store.saving)
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task { await store.load() }
+        .onChange(of: store.current?.id, initial: true) { start() }
+        .alert("That didn't work", isPresented: .init { store.refusal != nil } set: { if !$0 { store.refusal = nil } }) {
+            Button("OK") {}
+        } message: { Text(store.refusal ?? "") }
+    }
+
+    private func start() {
+        guard let series = store.current else { return }
+        (shown, keep, zoom) = (series.best, [series.best], PhotoZoom())
+        pictures.fetch(series.photos.map(\.id) + (store.next?.photos.map(\.id) ?? []), from: store)
+    }
+
+    private func sitting(_ series: PhotoSeries) -> some View {
+        let photo = series.photos.first { $0.id == shown } ?? series.photos[0]
+        return VStack(spacing: 12) {
+            ZoomedPhoto(image: pictures.images[photo.id], failed: pictures.failed.contains(photo.id), zoom: $zoom,
+                        move: { move($0, in: series) }, retry: { pictures.fetch([photo.id], from: store) })
+                .overlay(alignment: .bottomLeading) { caption(photo, in: series).padding(12) }
+                .overlay(alignment: .bottomTrailing) { face(photo).padding(12) }
+                .accessibilityElement(children: .contain)
+            strip(series)
+            buttons(series).padding(.horizontal, 20).padding(.bottom, 8)
+        }
+    }
+
+    private func caption(_ photo: PhotoSeries.Photo, in series: PhotoSeries) -> some View {
+        let words = photo.id == series.best ? (series.sure ? "Sharpest" : "Suggested") : photo.note ?? ""
+        return Group {
+            if !words.isEmpty {
+                Text(words).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7).glassEffect()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func face(_ photo: PhotoSeries.Photo) -> some View {
+        if let close = PhotoZoom.face(photo.faces) {
+            Button(zoom.isOn ? "Whole photo" : "Face", systemImage: zoom.isOn ? "arrow.down.right.and.arrow.up.left" : "face.smiling") {
+                withAnimation(.snappy) { zoom = zoom.isOn ? PhotoZoom() : close }
+            }
+            .buttonStyle(.glass)
+        }
+    }
+
+    private func strip(_ series: PhotoSeries) -> some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(Array(series.photos.enumerated()), id: \.element.id) { i, photo in
+                        thumb(photo, number: i + 1, of: series).id(photo.id)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .frame(minWidth: 0, maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.center, for: .alignment)
+            .onChange(of: shown, initial: true) { _, id in
+                if let id { withAnimation { reader.scrollTo(id, anchor: .center) } }
+            }
+        }
+        .frame(height: 96)
+    }
+
+    private func thumb(_ photo: PhotoSeries.Photo, number: Int, of series: PhotoSeries) -> some View {
+        let kept = keep.contains(photo.id)
+        return ZStack(alignment: .topTrailing) {
+            Button {
+                shown = photo.id
+            } label: {
+                Group {
+                    if let image = pictures.images[photo.id] { Image(uiImage: image).resizable().scaledToFill() } else { Color(.secondarySystemBackground) }
+                }
+                .frame(width: 76, height: 92)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white, lineWidth: shown == photo.id ? 3 : 0) }
+                .opacity(kept ? 1 : 0.55)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Photo \(number) of \(series.photos.count)" + (photo.note.map { ", \($0)" } ?? ""))
+            .accessibilityAddTraits(shown == photo.id ? .isSelected : [])
+            Button {
+                if kept { keep.remove(photo.id) } else { keep.insert(photo.id) }
+                shown = photo.id
+            } label: {
+                Image(systemName: kept ? "checkmark.circle.fill" : "circle")
+                    .font(.title3.weight(.semibold))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, kept ? Color.green : .white)
+                    .shadow(radius: 2)
+                    .frame(width: 44, height: 44, alignment: .topTrailing)
+                    .padding([.top, .trailing], 5)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Keep photo \(number)")
+            .accessibilityAddTraits(kept ? .isSelected : [])
+        }
+        .frame(width: 76, height: 92)
+    }
+
+    private func buttons(_ series: PhotoSeries) -> some View {
+        let spare = series.photos.count - keep.count
+        return HStack(spacing: 12) {
+            Button("Later") { withAnimation { store.putOff(series) } }
+                .buttonStyle(.glass)
+            Button {
+                Task { _ = await store.keep(keep, of: series) }
+            } label: {
+                Text(keep.isEmpty ? "Choose one" : spare == 0 ? "Keep all" : "Keep \(keep.count), \(spare) spare")
+                    .frame(maxWidth: 260)
+            }
+            .buttonStyle(.glassProminent)
+            .disabled(keep.isEmpty || store.saving)
+            .accessibilityIdentifier("Keep")
+        }
+        .controlSize(.large)
+        .fontWeight(.semibold)
+    }
+
+    private func move(_ step: Int, in series: PhotoSeries) {
+        guard let i = series.photos.firstIndex(where: { $0.id == shown }), series.photos.indices.contains(i + step) else { return }
+        shown = series.photos[i + step].id
+    }
+
+    private func finished(_ state: DarkroomState) -> some View {
+        ContentUnavailableView {
+            Label(store.hasPutOff && state.left > 0 ? "Enough for now" : "All looked through", systemImage: "checkmark.circle")
+        } description: {
+            Text(state.spares == 0 ? "No spares." : "\(state.spares.formatted()) spares, \(state.spareSize.formatted(.byteCount(style: .file))). They are still in your library.")
+        } actions: {
+            if store.hasPutOff && state.left > 0 { Button("Go On") { store.startOver(); Task { await store.load() } } }
+        }
+    }
+}
+
+/// The pictures of this series and the next, in memory only.
+@Observable
+final class PictureShelf {
+    private(set) var images: [String: UIImage] = [:]
+    private(set) var failed: Set<String> = []
+    private var asked: [String: Task<Void, Never>] = [:]
+
+    @MainActor
+    func fetch(_ ids: [String], from store: DarkroomStore) {
+        if ids.count > 1 {
+            let wanted = Set(ids)
+            images = images.filter { wanted.contains($0.key) }
+            for (id, task) in asked where !wanted.contains(id) {
+                task.cancel()
+                asked[id] = nil
+            }
+        }
+        for id in ids where images[id] == nil && asked[id] == nil {
+            failed.remove(id)
+            asked[id] = Task {
+                let data = try? await store.picture(id)
+                let image = await Task.detached { data.flatMap { UIImage(data: $0)?.preparingForDisplay() } }.value
+                guard !Task.isCancelled else { return }
+                asked[id] = nil
+                if let image { images[id] = image } else { failed.insert(id) }
+            }
+        }
+    }
+}
+
+/// One photo, as large as fits. Zoomed in, the same place stays in view on the next one, to compare them.
+private struct ZoomedPhoto: View {
+    let image: UIImage?
+    let failed: Bool
+    @Binding var zoom: PhotoZoom
+    let move: (Int) -> Void
+    let retry: () -> Void
+    @State private var before: PhotoZoom?
+
+    var body: some View {
+        GeometryReader { space in
+            Group {
+                if let image {
+                    let fit = min(space.size.width / image.size.width, space.size.height / image.size.height)
+                    let size = CGSize(width: image.size.width * fit, height: image.size.height * fit)
+                    Image(uiImage: image).resizable()
+                        .frame(width: size.width * zoom.scale, height: size.height * zoom.scale)
+                        .offset(x: (0.5 - zoom.x) * size.width * zoom.scale, y: (0.5 - zoom.y) * size.height * zoom.scale)
+                        .frame(width: space.size.width, height: space.size.height)
+                        .contentShape(Rectangle())
+                        .gesture(drag(size).simultaneously(with: pinch))
+                        .onTapGesture(count: 2) { at in
+                            withAnimation(.snappy) {
+                                zoom = zoom.isOn ? PhotoZoom() : PhotoZoom(scale: 3, x: 0.5 + (at.x - space.size.width / 2) / size.width,
+                                                                          y: 0.5 + (at.y - space.size.height / 2) / size.height).held()
+                            }
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel("Photo")
+                        .accessibilityAddTraits(.isImage)
+                } else if failed {
+                    Button("Load Again", systemImage: "arrow.clockwise", action: retry).buttonStyle(.glass)
+                        .frame(width: space.size.width, height: space.size.height)
+                } else {
+                    ProgressView().frame(width: space.size.width, height: space.size.height)
+                }
+            }
+        }
+        .clipped()
+    }
+
+    private func drag(_ size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { d in
+                guard zoom.isOn else { return }
+                let from = before ?? zoom
+                before = from
+                zoom = PhotoZoom(scale: zoom.scale, x: from.x - d.translation.width / (size.width * zoom.scale),
+                                 y: from.y - d.translation.height / (size.height * zoom.scale)).held()
+            }
+            .onEnded { d in
+                if before == nil, !zoom.isOn, abs(d.translation.width) > 50, abs(d.translation.width) > abs(d.translation.height) {
+                    move(d.translation.width < 0 ? 1 : -1)
+                }
+                before = nil
+            }
+    }
+
+    private var pinch: some Gesture {
+        MagnifyGesture()
+            .onChanged { m in
+                let from = before ?? zoom
+                before = from
+                zoom = PhotoZoom(scale: from.scale * m.magnification, x: from.x, y: from.y).held()
+            }
+            .onEnded { _ in before = nil }
+    }
+}
