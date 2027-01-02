@@ -96,6 +96,7 @@ struct BuyAnswerView: View {
 }
 
 private struct BuyAnswerSections: View {
+    @Environment(\.dynamicTypeSize) private var type
     let answer: BuyAnswer
     let at: Date?
 
@@ -164,7 +165,8 @@ private struct BuyAnswerSections: View {
     @ViewBuilder
     private func price(_ name: String, _ amount: String?) -> some View {
         if let amount, !amount.isEmpty {
-            LabeledContent(name) { Text(amount).foregroundStyle(.primary).multilineTextAlignment(.trailing) }
+            // Large text puts the amount under its name, where it reads from the left.
+            LabeledContent(name) { Text(amount).foregroundStyle(.primary).multilineTextAlignment(type.isAccessibilitySize ? .leading : .trailing) }
         }
     }
 
