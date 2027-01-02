@@ -534,7 +534,7 @@ final class EveryButtonTests: XCTestCase {
         XCTAssertLessThan(pro.frame.minY, plan.frame.minY)
         // held by its name, let go on the first row: above the list iOS takes it back
         plan.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
-            .press(forDuration: 1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.27)), withVelocity: .slow, thenHoldForDuration: 1)
+            .press(forDuration: 1, thenDragTo: pro.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3)), withVelocity: .slow, thenHoldForDuration: 1)
         see("Your Claude plan, Answering now", contains: true, 12)
         let first = kindSwitch("Your Claude plan"), second = kindSwitch("Gemini Pro")
         XCTAssertLessThan(first.frame.minY, second.frame.minY)
@@ -909,6 +909,8 @@ final class EveryButtonTests: XCTestCase {
         XCTAssertTrue(dial.buttons["Even"].isSelected)
         snap("checkup")
         dial.buttons["Off"].tap()
+        sleep(1)
+        snap("checkup-off-pressed")
         see("Your apps are not being looked at")
         XCTAssertTrue(dial.buttons["Off"].isSelected)
         snap("checkup-off")
@@ -1168,6 +1170,7 @@ final class EveryButtonTests: XCTestCase {
         for name in ["Home", "Actions", "Watch", "AI"] {
             tab(name)
             sleep(1)
+            snap("audit-\(name.lowercased())")
             // a phone's bar is glass: what lies behind it is measured through it
             let bar = app.tabBars.firstMatch
             let glass = bar.exists ? bar.frame : .null
