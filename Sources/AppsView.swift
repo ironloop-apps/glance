@@ -54,14 +54,20 @@ final class SideloadStore {
         for app in apps {
             guard let build = app.state?.signedAt, iconBuilds[app.id] != build else { continue }
             do {
-                icons[app.id] = try await server.sideloadClient.sideloadIcon(app: app.id)
+                let data = try await server.sideloadClient.sideloadIcon(app: app.id)
+                guard still(app.id, build) else { continue }
+                icons[app.id] = data
                 iconBuilds[app.id] = build
             } catch APIError.server(404, _) {
+                guard still(app.id, build) else { continue }
                 icons[app.id] = nil
                 iconBuilds[app.id] = build // it has none
             } catch {}
         }
     }
+
+    /// A newer build may have come in while its icon was on the way: that one asks for its own.
+    private func still(_ id: String, _ build: Date) -> Bool { apps.first { $0.id == id }?.state?.signedAt == build }
 
     /// Fires the refresh and polls its job, so the tap never waits on a
     /// download and a signing run, and other apps stay usable.

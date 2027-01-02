@@ -110,9 +110,12 @@ final class GlanceTests: XCTestCase {
     func testAheadIsShort() {
         let now = Date(timeIntervalSince1970: 1_798_750_000)
         func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
-        let soon = now.addingTimeInterval(23 * 3600), later = now.addingTimeInterval(25 * 3600), far = now.addingTimeInterval(5 * 86_400)
-        XCTAssertEqual(DateText.ahead(soon, now: now), time(soon), "within a day the time alone says it, also past midnight")
-        for date in [later, far] {
+        let soon = now.addingTimeInterval(11 * 3600), tonight = Calendar.current.startOfDay(for: now).addingTimeInterval(86_400 - 60)
+        XCTAssertEqual(DateText.ahead(soon, now: now), time(soon), "the time alone says it, also past midnight")
+        XCTAssertEqual(DateText.ahead(tonight, now: now), time(tonight))
+        // 23 hours 54 minutes ahead is just before now on the clock: the day has to say that it isn't past.
+        for hours in [23.9, 25, 120] {
+            let date = now.addingTimeInterval(hours * 3600)
             XCTAssertEqual(DateText.ahead(date, now: now), "\(date.formatted(.dateTime.weekday(.abbreviated))) \(time(date))")
         }
     }

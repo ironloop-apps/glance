@@ -22,9 +22,10 @@ enum DateText {
         return text.prefix(1).lowercased() + text.dropFirst()
     }
 
-    /// As short as it can be said of something ahead: "02:57" within a day, "Tue 17:04" within a week.
+    /// As short as it can be said of something ahead: "02:57" today or in the night to come, "Tue 17:04" within a week.
     static func ahead(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        date.timeIntervalSince(now) < 86_400 ? date.formatted(date: .omitted, time: .shortened)
+        // Nearer a day, "17:04" at 17:10 would look past.
+        calendar.isDate(date, inSameDayAs: now) || date.timeIntervalSince(now) < 12 * 3600 ? date.formatted(date: .omitted, time: .shortened)
             : moment(date, now: now, calendar: calendar).replacingOccurrences(of: "Tomorrow at", with: date.formatted(.dateTime.weekday(.abbreviated)))
     }
 
