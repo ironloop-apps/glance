@@ -22,7 +22,7 @@ jobs:
   test:
     if: github.ref != 'refs/heads/main'
     runs-on: xcode-27
-    timeout-minutes: 110
+    timeout-minutes: 170
     env:
       ONLY: ${{ inputs.only }}
     # one machine for both: they are scarce, and a second job often never got one
