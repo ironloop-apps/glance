@@ -18,7 +18,7 @@ struct AIView: View {
                 ContentUnavailableView("Not connected", systemImage: "sparkles",
                                        description: Text("Add the server in Settings first."))
             } else if showList {
-                if size == .regular, !typeSize.isAccessibilitySize {
+                if twoLists {
                     // an iPad has room for who answers beside what is written with it
                     HStack(spacing: 0) {
                         List { answering }.readableList()
@@ -45,6 +45,8 @@ struct AIView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("AI")
+        // a large title follows one list, and the other would scroll under it
+        .navigationBarTitleDisplayMode(twoLists ? .inline : .automatic)
         .navigationDestination(for: AIPlace.self) { place in
             switch place {
             case .checkup: CheckupView(store: checkup)
@@ -103,6 +105,8 @@ struct AIView: View {
         BookPoolSection(store: books)
         BackgroundSections(store: background, assistant: store.status?.active)
     }
+
+    private var twoLists: Bool { size == .regular && !typeSize.isAccessibilitySize }
 
     private var showList: Bool {
         store.status != nil

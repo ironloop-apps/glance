@@ -125,12 +125,12 @@ enum SampleData {
         {"id":"stop","name":"Until I stop it"}
       ],
       "work": [
-        {"id":"recaps","name":"Chapter recaps","detail":"What happened in each chapter, ready before you get there.","on":true,"canLead":true,"total":3120,"done":3120,"finished":true},
+        {"id":"recaps","name":"Chapter recaps","detail":"What happened in each chapter.","on":true,"canLead":true,"total":3120,"done":3120,"finished":true},
         {"id":"second","name":"Second reading","detail":"Corrects the notes.","on":true,"canLead":true,"total":3120,"done":1204,"failed":3,"finished":false},
         {"id":"spoilers","name":"Spoiler check","detail":"Takes out what comes later.","on":true,"canLead":true,"total":3191,"done":88,"finished":false},
         {"id":"timeline","name":"Timeline","detail":"Puts events in order.","on":false,"canLead":true,"total":71,"done":12,"finished":false},
         {"id":"moods","name":"Moods and themes","detail":"For picking a book by mood.","on":false,"locked":true,"total":71,"done":40,"finished":false,"note":"Off in the books app"},
-        {"id":"next","name":"What to read next","detail":"Ranks the unread books you have, once a day.","on":true,"total":0,"done":41,"finished":true}
+        {"id":"next","name":"What to read next","detail":"Ranks your unread books.","on":true,"total":0,"done":41,"finished":true}
       ]
     }
     """
