@@ -35,7 +35,10 @@ struct BuySheet: View {
                 }
             }
         }
-        .presentationSizing(.form)
+        // The answer is something to read, and fills more than a form does on iPad.
+        .presentationSizing(.page)
+        // What was refused here says nothing about the page that opens next.
+        .onChange(of: path) { store.refusal = nil }
         .task(id: store.working) { await store.follow() }
         .onChange(of: picked) { _, item in
             guard let item else { return }

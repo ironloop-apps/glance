@@ -542,9 +542,11 @@ final class EveryButtonTests: XCTestCase {
     @discardableResult
     private func reach(_ element: XCUIElement, _ name: String, line: UInt = #line) -> XCUIElement {
         // Beside the tab bar: on its side a phone's bar is where swipeUp() begins, and the page doesn't move.
+        // On iPad this sheet stands in the middle, and beside it nothing moves.
+        let x = UIDevice.current.userInterfaceIdiom == .pad && app.navigationBars["Should I Buy This?"].exists ? 0.5 : 0.12
         for _ in 0..<14 where !(element.exists && element.isHittable) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.72))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.3)))
+            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.72))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.3)))
         }
         XCTAssertTrue(element.exists && element.isHittable, "never reached: \(name)", line: line)
         // clear of the tab bar
@@ -757,6 +759,7 @@ final class EveryButtonTests: XCTestCase {
 
         button("Lantern Desk Lamp", contains: true).tap()
         see("Buy it")
+        XCTAssertFalse(any("Several are being looked at already", contains: true).exists, "that was about another one")
         snap("buy-yes")
         button("More").tap()
         button("Delete").tap()
@@ -767,6 +770,7 @@ final class EveryButtonTests: XCTestCase {
         see("No product could be made out")
         button("Try Again").tap()
         see("High right now", 15)
+        back()
         button("Done").tap()
         title("All good")
         app.open(URL(string: "glance://buy")!)
@@ -794,8 +798,9 @@ final class EveryButtonTests: XCTestCase {
     func testShouldIBuyThisLooks() {
         launch("healthy,share-shop,dark", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         reach(any("Should I buy this?", contains: true), "the question").tap()
-        see("High right now", 20)
+        see("Wait", 20)
         snap("buy-largest")
+        reach(any("High right now"), "what the price is like")
         reach(any("Lowest", contains: true), "the lowest price")
         snap("buy-largest-price")
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -1137,6 +1142,7 @@ final class EveryButtonTests: XCTestCase {
         // it foresees two lines being too few in large text; there the limit goes away
         "Actions: Text clipped",
         "Watch: Text clipped",
+        "Home: Text clipped [Pause filtering 5 min]",
         // black on a white card; it measures the blue symbol above
         "Home: Contrast failed [Pause filtering 5 min]",
         // the unseen buttons behind Command-R and Command-F
