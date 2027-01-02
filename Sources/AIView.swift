@@ -9,43 +9,24 @@ struct AIView: View {
     let checkup: CheckupStore
     let books: BookPoolStore
 
+    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         Group {
             if !AppSettings.shared.isConfigured {
                 ContentUnavailableView("Not connected", systemImage: "sparkles",
                                        description: Text("Add the server in Settings first."))
             } else if showList {
-                List {
-                    if store.status != nil {
-                        if let error = store.loadError ?? staleBackground { StaleNote(error) }
-                        if store.accounts.isEmpty {
-                            ContentUnavailableView("No AI set up", systemImage: "sparkles", description: Text("The server lists none."))
-                                .listRowBackground(Color.clear)
-                        } else {
-                            AccountsSection(store: store)
-                        }
-                    } else if store.unsupported {
-                        Section {
-                            ContentUnavailableView("Not on this server yet", systemImage: "sparkles",
-                                                   description: Text("The server does not offer a choice of AI."))
-                                .listRowBackground(Color.clear)
-                        }
-                    } else if let error = store.loadError {
-                        Section("AI") {
-                            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                            RetryButton { await store.load() }
-                        }
-                    } else {
-                        Section {
-                            HStack { Spacer(); ProgressView(); Spacer() }
-                                .listRowBackground(Color.clear)
-                        }
+                if size == .regular, !typeSize.isAccessibilitySize {
+                    // an iPad has room for who answers beside what is written with it
+                    HStack(spacing: 0) {
+                        List { answering }.readableList()
+                        List { writing }.readableList()
                     }
-                    CheckupSection(store: checkup)
-                    BookPoolSection(store: books)
-                    BackgroundSections(store: background, assistant: store.status?.active)
+                } else {
+                    List { answering; writing }.readableList()
                 }
-                .readableList()
             } else if store.unsupported {
                 ContentUnavailableView("Not on this server yet", systemImage: "sparkles",
                                        description: Text("The server does not offer a choice of AI."))
@@ -85,6 +66,42 @@ struct AIView: View {
         .sensoryFeedback(.error, trigger: background.refused)
         .sensoryFeedback(.error, trigger: checkup.refused)
         .sensoryFeedback(.error, trigger: books.refused)
+    }
+
+    @ViewBuilder
+    private var answering: some View {
+        if store.status != nil {
+            if let error = store.loadError ?? staleBackground { StaleNote(error) }
+            if store.accounts.isEmpty {
+                ContentUnavailableView("No AI set up", systemImage: "sparkles", description: Text("The server lists none."))
+                    .listRowBackground(Color.clear)
+            } else {
+                AccountsSection(store: store)
+            }
+        } else if store.unsupported {
+            Section {
+                ContentUnavailableView("Not on this server yet", systemImage: "sparkles",
+                                       description: Text("The server does not offer a choice of AI."))
+                    .listRowBackground(Color.clear)
+            }
+        } else if let error = store.loadError {
+            Section("AI") {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                RetryButton { await store.load() }
+            }
+        } else {
+            Section {
+                HStack { Spacer(); ProgressView(); Spacer() }
+                    .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var writing: some View {
+        CheckupSection(store: checkup)
+        BookPoolSection(store: books)
+        BackgroundSections(store: background, assistant: store.status?.active)
     }
 
     private var showList: Bool {
@@ -128,7 +145,7 @@ private struct BookPoolSection: View {
                     }
                 }
             } footer: {
-                Text("Novels from an open library, for You Might Like. They are compared with your books at home.")
+                Text("Novels from an open library, for You Might Like.")
             }
         }
     }
@@ -167,7 +184,7 @@ private struct AccountsSection: View {
                 if let why = store.orderRefusal {
                     Text("The order was not changed. \(why)").foregroundStyle(.orange)
                 }
-                Text("When an account can’t answer or has reached its limit, the next one is asked. Hold and drag to change the order.")
+                Text("Hold and drag to change the order.")
             }
         }
     }
@@ -177,12 +194,7 @@ private struct AccountRow: View {
     let account: AIAccount
     let store: AIStore
 
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.horizontalSizeClass) private var width
-
     private var on: Bool { store.isOn(account) }
-    /// Beside each other only where every line of them fits, so that the rows look alike.
-    private var columns: Int { typeSize.isAccessibilitySize || width == .compact && typeSize > .large ? 1 : 2 }
     private var state: String {
         if account.inUse, on, let today = account.today, today > 0 { return "Answering now, \(today) today" }
         return [account.state(), account.answers].compactMap(\.self).joined(separator: ", ")
@@ -201,9 +213,7 @@ private struct AccountRow: View {
             .accessibilityAction(named: "Move down") { store.move(account, up: false) }
             // One that is off keeps its limits in view, in grey: they say whether it is worth switching on.
             if !account.quotas.isEmpty {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: columns), alignment: .leading, spacing: 12) {
-                    ForEach(account.quotas) { QuotaMeter(quota: $0, tint: on ? account.color : .gray, account: account.label) }
-                }
+                ForEach(account.quotas) { QuotaMeter(quota: $0, tint: on ? account.color : .gray, account: account.label) }
             } else if account.signedIn {
                 Text("Quota not reported.").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -238,16 +248,27 @@ private struct QuotaMeter: View {
     private var percent: String { "\(Int(quota.usedPercent.rounded()))%" }
     private var resets: String? {
         guard let date = quota.resetsAt else { return nil }
-        return date > Date() ? "Resets \(DateText.ahead(date))" : "Resets any moment"
+        return date > Date() ? "resets \(DateText.ahead(date))" : "resets any moment"
     }
+    private var color: Color { quota.fraction >= 1 ? .red : quota.fraction >= 0.85 ? .orange : tint }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Meter(label: quota.label, fraction: quota.fraction, value: percent, tint: tint, warnAt: 0.85, criticalAt: 1)
-            if let resets {
-                Text(resets).font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            // one line with the whole width to itself; the largest text stacks instead of breaking
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(quota.label)
+                    if let resets { Text(resets).font(.subheadline).foregroundStyle(.secondary) }
+                    Spacer(minLength: 0)
+                    Text(percent).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 12) { Text(quota.label); Spacer(minLength: 0); Text(percent).foregroundStyle(.secondary).monospacedDigit() }
+                    if let resets { Text(resets).font(.subheadline).foregroundStyle(.secondary) }
+                }
             }
+            ProgressView(value: min(max(quota.fraction, 0), 1)).tint(color)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([account, "\(quota.label) limit"].compactMap { $0 }.joined(separator: ", "))

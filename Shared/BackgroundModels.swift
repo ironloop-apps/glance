@@ -47,7 +47,7 @@ struct BackgroundWork: Decodable {
         }
 
         var progress: String? {
-            let failures = (failed ?? 0) == 0 ? nil : "\((failed ?? 0).formatted()) couldn’t be written"
+            let failures = (failed ?? 0) == 0 ? nil : "\((failed ?? 0).formatted()) failed"
             var parts: [String?] = [note, failures]
             if let total, total > 0 {
                 let count = (done ?? 0).formatted()

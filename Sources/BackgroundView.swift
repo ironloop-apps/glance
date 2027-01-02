@@ -79,7 +79,12 @@ struct BackgroundSections: View {
     private func now(_ work: BackgroundWork) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 1) {
-                Text(work.line)
+                // what it does, and under it what it did: on one line they don't fit a phone
+                let parts = work.line.components(separatedBy: " · ")
+                Text(parts[0])
+                if parts.count > 1 {
+                    Text(parts.dropFirst().joined(separator: " · ").capitalizedFirst).font(.subheadline).foregroundStyle(.secondary)
+                }
                 if let resumes = work.resumesAt, resumes > Date() {
                     Text("Resumes \(DateText.inline(resumes))").font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -126,7 +131,7 @@ struct BackgroundSections: View {
         } header: {
             Text("What it writes")
         } footer: {
-            Text("Turning one off keeps everything already written.")
+            Text("What is already written stays.")
         }
     }
 
@@ -157,7 +162,7 @@ struct BackgroundSections: View {
             } header: {
                 Text("Used by background work")
             } footer: {
-                Text("Its part of what \(assistant.label) did for the apps at home since each limit was last reset. Use anywhere else isn’t counted.")
+                Text("Of what \(assistant.label) did for your apps at home.")
             }
         }
     }
@@ -235,7 +240,7 @@ private struct KindSwitch: View {
                 if let detail = kind.detail, !detail.isEmpty {
                     Text(detail).font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let progress = kind.progress {
+                if let progress = kind.progress, !kind.isFinished || kind.detail?.isEmpty != false || (kind.failed ?? 0) > 0 {
                     Text(progress).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 // grey when off, not gone: the row keeps its height under the finger

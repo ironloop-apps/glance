@@ -115,9 +115,9 @@ enum SampleData {
       "line": "Writing 2 at a time · 140 done in the last hour",
       "modes": [
         {"id":"off","name":"Off","detail":"Nothing is written ahead."},
-        {"id":"easy","name":"Easy","detail":"Only while hardly anything else uses the limits."},
+        {"id":"easy","name":"Easy","detail":"Only while the limits are hardly used."},
         {"id":"even","name":"Even","detail":"Spread out, so the limits last."},
-        {"id":"wild","name":"Wild","detail":"Full speed until the limit is used up, and again after it resets."}
+        {"id":"wild","name":"Wild","detail":"Full speed until the limit is used up."}
       ],
       "wildFor": [
         {"id":"1h","name":"1 hour"},
@@ -126,10 +126,10 @@ enum SampleData {
       ],
       "work": [
         {"id":"recaps","name":"Chapter recaps","detail":"What happened in each chapter, ready before you get there.","on":true,"canLead":true,"total":3120,"done":3120,"finished":true},
-        {"id":"second","name":"Second reading","detail":"Reads the notes against the book again and corrects them.","on":true,"canLead":true,"total":3120,"done":1204,"failed":3,"finished":false},
-        {"id":"spoilers","name":"Spoiler check","detail":"Takes out whatever the book has not told yet at that point.","on":true,"canLead":true,"total":3191,"done":88,"finished":false},
-        {"id":"timeline","name":"Timeline","detail":"Puts events in order, for books that jump in time.","on":false,"canLead":true,"total":71,"done":12,"finished":false},
-        {"id":"moods","name":"Moods and themes","detail":"For picking a book by mood.","on":false,"locked":true,"total":71,"done":40,"finished":false,"note":"Off in the settings of the books app"},
+        {"id":"second","name":"Second reading","detail":"Corrects the notes.","on":true,"canLead":true,"total":3120,"done":1204,"failed":3,"finished":false},
+        {"id":"spoilers","name":"Spoiler check","detail":"Takes out what comes later.","on":true,"canLead":true,"total":3191,"done":88,"finished":false},
+        {"id":"timeline","name":"Timeline","detail":"Puts events in order.","on":false,"canLead":true,"total":71,"done":12,"finished":false},
+        {"id":"moods","name":"Moods and themes","detail":"For picking a book by mood.","on":false,"locked":true,"total":71,"done":40,"finished":false,"note":"Off in the books app"},
         {"id":"next","name":"What to read next","detail":"Ranks the unread books you have, once a day.","on":true,"total":0,"done":41,"finished":true}
       ]
     }

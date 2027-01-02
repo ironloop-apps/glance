@@ -519,7 +519,7 @@ final class EveryButtonTests: XCTestCase {
         XCTAssertLessThan(pro.frame.minY, plan.frame.minY)
         // held by its name, let go on the first row: above the list iOS takes it back
         plan.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
-            .press(forDuration: 1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.27)), withVelocity: .slow, thenHoldForDuration: 1)
+            .press(forDuration: 1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.27)), withVelocity: .slow, thenHoldForDuration: 1)
         see("Your Claude plan, Answering now", contains: true, 12)
         let first = kindSwitch("Your Claude plan"), second = kindSwitch("Gemini Pro")
         XCTAssertLessThan(first.frame.minY, second.frame.minY)
@@ -553,7 +553,8 @@ final class EveryButtonTests: XCTestCase {
     private func reach(_ element: XCUIElement, _ name: String, line: UInt = #line) -> XCUIElement {
         // Beside the tab bar: on its side a phone's bar is where swipeUp() begins, and the page doesn't move.
         // On iPad this sheet stands in the middle, and beside it nothing moves.
-        let x = UIDevice.current.userInterfaceIdiom == .pad && app.navigationBars["Should I Buy This?"].exists ? 0.5 : 0.12
+        // The AI page has two lists there, and what is long is in the right one.
+        let x = UIDevice.current.userInterfaceIdiom != .pad ? 0.12 : app.navigationBars["Should I Buy This?"].exists ? 0.5 : 0.75
         for _ in 0..<14 where !(element.exists && element.isHittable) {
             app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.72))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.3)))
@@ -561,8 +562,8 @@ final class EveryButtonTests: XCTestCase {
         XCTAssertTrue(element.exists && element.isHittable, "never reached: \(name)", line: line)
         // clear of the tab bar
         if element.frame.midY > app.frame.height * 0.72 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
+            app.coordinate(withNormalizedOffset: CGVector(dx: max(x, 0.5), dy: 0.6))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: max(x, 0.5), dy: 0.35)))
         }
         return element
     }
@@ -655,7 +656,7 @@ final class EveryButtonTests: XCTestCase {
         kindSwitch("What to read next")
         snap("background-finished")
         for _ in 0..<6 where !app.buttons.matching(NSPredicate(format: "label CONTAINS 'Do first'")).firstMatch.isHittable {
-            app.swipeDown(velocity: .slow)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.35)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.7)))
         }
         button("Do first", contains: true).tap()
         snap("background-order")
