@@ -723,6 +723,7 @@ final class EveryButtonTests: XCTestCase {
         snap("dark-best")
         button("Photo 3 of 4", contains: true).tap()
         see("Faces blurred")
+        XCTAssertTrue(app.buttons["Keep 1, 3 spare"].exists, "looking at a photo isn't keeping it")
         button("Face").tap()
         snap("dark-face")
         button("Whole photo").tap()

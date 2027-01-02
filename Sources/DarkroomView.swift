@@ -113,7 +113,7 @@ struct DarkroomView: View {
                 if let id { withAnimation { reader.scrollTo(id, anchor: .center) } }
             }
         }
-        .frame(height: 96)
+        .frame(height: 112)
     }
 
     private func thumb(_ photo: PhotoSeries.Photo, number: Int, of series: PhotoSeries) -> some View {
@@ -125,7 +125,7 @@ struct DarkroomView: View {
                 Group {
                     if let image = pictures.images[photo.id] { Image(uiImage: image).resizable().scaledToFill() } else { Color(.secondarySystemBackground) }
                 }
-                .frame(width: 76, height: 92)
+                .frame(width: 84, height: 108)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white, lineWidth: shown == photo.id ? 3 : 0) }
                 .opacity(kept ? 1 : 0.55)
@@ -150,7 +150,7 @@ struct DarkroomView: View {
             .accessibilityLabel("Keep photo \(number)")
             .accessibilityAddTraits(kept ? .isSelected : [])
         }
-        .frame(width: 76, height: 92)
+        .frame(width: 84, height: 108)
     }
 
     private func buttons(_ series: PhotoSeries) -> some View {
